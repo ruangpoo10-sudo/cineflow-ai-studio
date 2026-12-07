@@ -75,16 +75,25 @@ async function callGeminiJson<T>(prompt: string): Promise<T | null> {
   return null;
 }
 
+const HF_IMAGE_BASE = "https://router.huggingface.co/hf-inference/models";
+
+const HF_IMAGE_MODEL_CHAIN = [
+  "black-forest-labs/FLUX.1-schnell",
+  "stabilityai/stable-diffusion-xl-base-1.0",
+  "stabilityai/stable-diffusion-3-medium-diffusers",
+];
+
 export interface AIImageRequest {
   prompt: string;
   sceneTitle?: string;
   slugline?: string;
   visualStyle: VisualStyle;
   aspectRatio: AspectRatio;
+  hfToken?: string;
 }
 
 export interface AIImageResponse {
-  mode: "gemini" | "pollinations" | "fallback";
+  mode: "huggingface" | "gemini" | "pollinations" | "fallback";
   imageUrl?: string;
   model?: string;
   error?: string;
@@ -103,19 +112,102 @@ function mapGeminiAspectRatio(ratio: AspectRatio): string {
   }
 }
 
+function mapHfDimensions(ratio: AspectRatio): { width: number; height: number } {
+  switch (ratio) {
+    case "2.39:1":
+      return { width: 1024, height: 448 };
+    case "16:9":
+      return { width: 1024, height: 576 };
+    case "9:16":
+      return { width: 576, height: 1024 };
+    case "1:1":
+      return { width: 768, height: 768 };
+  }
+}
+
+async function generateWithHuggingFace(
+  prompt: string,
+  aspectRatio: AspectRatio,
+  token: string
+): Promise<{ imageUrl?: string; model?: string; status?: number }> {
+  const { width, height } = mapHfDimensions(aspectRatio);
+  let lastStatus = 0;
+
+  for (const model of HF_IMAGE_MODEL_CHAIN) {
+    try {
+      const response = await fetch(`${HF_IMAGE_BASE}/${model}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "image/jpeg",
+        },
+        body: JSON.stringify({
+          inputs: prompt,
+          parameters: {
+            width,
+            height,
+            num_inference_steps: model.includes("schnell") ? 4 : 20,
+          },
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+
+      if (!response.ok) {
+        lastStatus = response.status;
+        continue;
+      }
+
+      const contentType = response.headers.get("content-type") || "image/jpeg";
+      if (!contentType.startsWith("image/")) {
+        continue;
+      }
+
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.byteLength > 2000) {
+        return {
+          imageUrl: `data:${contentType};base64,${buffer.toString("base64")}`,
+          model,
+        };
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return { status: lastStatus };
+}
+
 export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AIImageResponse> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const hfToken = req.hfToken?.trim() || process.env.HF_TOKEN?.trim();
 
   const fullPrompt = [
-    "Create a single high-resolution cinematic film storyboard still frame with no text, no watermarks, no borders, and no speech bubbles.",
+    "Cinematic film storyboard still frame, ultra detailed, moody professional cinematography, no text, no watermark, no borders.",
     `Visual style: ${req.visualStyle}.`,
     req.slugline ? `Setting: ${req.slugline}.` : "",
     req.sceneTitle ? `Scene focus: ${req.sceneTitle}.` : "",
-    `Detailed visual direction: ${req.prompt}`,
+    req.prompt,
   ]
     .filter(Boolean)
     .join(" ");
 
+  let lastHfStatus = 0;
+
+  // 1. Primary free-credit provider when HF_TOKEN is configured: Hugging Face FLUX.1-schnell
+  if (hfToken) {
+    const hfResult = await generateWithHuggingFace(fullPrompt, req.aspectRatio, hfToken);
+    if (hfResult.imageUrl) {
+      return {
+        mode: "huggingface",
+        model: hfResult.model,
+        imageUrl: hfResult.imageUrl,
+      };
+    }
+    lastHfStatus = hfResult.status ?? 0;
+  }
+
+  // 2. Google Gemini Nano Banana image models
   const geminiRatio = mapGeminiAspectRatio(req.aspectRatio);
   let lastStatus = 0;
 
@@ -175,8 +267,8 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
     }
   }
 
-  // Secondary fallback: Pollinations Classic endpoint when Gemini key is absent or image quota is unavailable
-  if (apiKey) {
+  // 3. Secondary fallback: Pollinations Classic endpoint
+  if (apiKey || hfToken) {
     try {
       const shortPrompt = `${req.prompt.slice(0, 260)}, ${req.visualStyle}, cinematic film still, ultra detailed, no text`;
       const dims =
@@ -207,13 +299,16 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
     }
   }
 
-  const friendlyError = !apiKey
-    ? "ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในระบบ จึงยังไม่สามารถสร้างภาพ AI ได้"
-    : lastStatus === 429
-      ? "โควตาสร้างภาพ AI เต็มชั่วคราว กรุณารอสักครู่แล้วกดลองใหม่"
-      : lastStatus === 401 || lastStatus === 403
-        ? "คีย์ Gemini ยังไม่มีสิทธิ์สร้างภาพ (อาจต้องเปิด Billing หรือตรวจสอบสิทธิ์ใน Google AI Studio)"
-        : `สร้างภาพ AI ไม่สำเร็จชั่วคราว (รหัส ${lastStatus || "timeout"}) ลองกดใหม่อีกครั้งหรืออัปโหลดภาพเองได้ครับ`;
+  const friendlyError =
+    !apiKey && !hfToken
+      ? "ยังไม่ได้ตั้งค่า HF_TOKEN หรือ GEMINI_API_KEY — กดปุ่ม 🔑 คีย์ภาพฟรี ด้านบนเพื่อใส่คีย์ Hugging Face ได้เลย"
+      : lastHfStatus === 401 || lastHfStatus === 403
+        ? "คีย์ Hugging Face (HF_TOKEN) ไม่ถูกต้อง หรือยังไม่ได้เปิดสิทธิ์ Make calls to Inference Providers"
+        : lastHfStatus === 402
+          ? "เครดิตฟรีรายเดือนของ Hugging Face เดือนนี้หมดแล้ว"
+          : lastStatus === 429
+            ? "โควตาสร้างภาพของ Gemini Free Tier เต็ม — แนะนำกดปุ่ม 🔑 คีย์ภาพฟรี ด้านบนเพื่อใส่ Hugging Face Token (ฟรี ไม่ต้องผูกบัตร)"
+            : `สร้างภาพ AI ไม่สำเร็จชั่วคราว (รหัส ${lastHfStatus || lastStatus || "timeout"}) ลองกดใหม่อีกครั้ง`;
 
   return {
     mode: "fallback",

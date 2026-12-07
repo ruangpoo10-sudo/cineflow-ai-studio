@@ -6,7 +6,9 @@ import { INITIAL_PROJECTS } from "@/lib/seedData";
 import {
   compressImageDataUri,
   downloadTextFile,
+  loadHfToken,
   loadProjects,
+  saveHfToken,
   saveProjects,
 } from "@/lib/storage";
 import { reindexScenes, scenesToScreenplay } from "@/lib/cinemaUtils";
@@ -18,6 +20,7 @@ import { ScriptWorkspace } from "@/components/ScriptWorkspace";
 import { AnimaticPlayer } from "@/components/AnimaticPlayer";
 import { VideoStudioModal } from "@/components/VideoStudioModal";
 import { NewProjectModal } from "@/components/NewProjectModal";
+import { ApiKeyModal } from "@/components/ApiKeyModal";
 
 export default function CineFlowStudioPage() {
   const [projects, setProjects] = useState<Project[]>(INITIAL_PROJECTS);
@@ -31,6 +34,8 @@ export default function CineFlowStudioPage() {
   const [isInspectorMobileOpen, setIsInspectorMobileOpen] = useState(false);
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [isVideoStudioOpen, setIsVideoStudioOpen] = useState(false);
+  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
+  const [hfToken, setHfToken] = useState("");
   const [animaticState, setAnimaticState] = useState<{ open: boolean; startIdx: number }>({
     open: false,
     startIdx: 0,
@@ -47,6 +52,7 @@ export default function CineFlowStudioPage() {
       setProjects(loaded);
       setActiveProjectId(loaded[0]?.id ?? INITIAL_PROJECTS[0].id);
       setSelectedSceneId(loaded[0]?.scenes[0]?.id ?? null);
+      setHfToken(loadHfToken());
       setHydrated(true);
     });
     return () => {
@@ -191,9 +197,14 @@ export default function CineFlowStudioPage() {
         targetScene.visualPrompt.trim() ||
         `${targetScene.shotType} shot, ${targetScene.title}, ${targetScene.action}`;
 
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (hfToken.trim()) {
+        headers["x-hf-token"] = hfToken.trim();
+      }
+
       const res = await fetch("/api/ai/image", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           prompt,
           sceneTitle: targetScene.title,
@@ -207,7 +218,13 @@ export default function CineFlowStudioPage() {
       if (res.ok && data.imageUrl) {
         const optimizedUrl = await compressImageDataUri(data.imageUrl);
         handleUpdateScene(sceneId, { imageUrl: optimizedUrl });
-        notify(`สร้างภาพ AI ฉากที่ ${targetScene.sceneNumber} สำเร็จ!`);
+        const engineTag =
+          data.mode === "huggingface"
+            ? "FLUX AI"
+            : data.mode === "gemini"
+              ? "Gemini AI"
+              : "AI";
+        notify(`สร้างภาพ ฉากที่ ${targetScene.sceneNumber} สำเร็จ (${engineTag})`);
         return true;
       }
 
@@ -317,7 +334,9 @@ export default function CineFlowStudioPage() {
       <StudioHeader
         project={activeProject}
         activeTab={activeTab}
+        hasHfToken={Boolean(hfToken.trim())}
         onTabChange={setActiveTab}
+        onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         onOpenVideoStudio={() => setIsVideoStudioOpen(true)}
         onPlayAnimatic={() => setAnimaticState({ open: true, startIdx: 0 })}
         onExportScreenplay={handleExportScreenplay}
@@ -431,6 +450,23 @@ export default function CineFlowStudioPage() {
         onClose={() => setIsNewProjectOpen(false)}
         onCreateProject={handleCreateProject}
       />
+
+      {isApiKeyModalOpen && (
+        <ApiKeyModal
+          isOpen={isApiKeyModalOpen}
+          currentToken={hfToken}
+          onClose={() => setIsApiKeyModalOpen(false)}
+          onSaveToken={(nextToken) => {
+            setHfToken(nextToken);
+            saveHfToken(nextToken);
+            notify(
+              nextToken
+                ? "บันทึกคีย์ Hugging Face FLUX เรียบร้อยแล้ว! กดสร้างภาพ AI ได้เลย"
+                : "ลบคีย์ Hugging Face ออกจากเครื่องนี้แล้ว"
+            );
+          }}
+        />
+      )}
 
       {isVideoStudioOpen && (
         <VideoStudioModal

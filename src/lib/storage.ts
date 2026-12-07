@@ -2,6 +2,30 @@ import { INITIAL_PROJECTS } from "./seedData";
 import { Project } from "./types";
 
 const STORAGE_KEY = "cineflow_ai_studio_projects_v1";
+const HF_TOKEN_KEY = "cineflow_ai_studio_hf_token_v1";
+
+export function loadHfToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(HF_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveHfToken(token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const clean = token.trim();
+    if (clean) {
+      window.localStorage.setItem(HF_TOKEN_KEY, clean);
+    } else {
+      window.localStorage.removeItem(HF_TOKEN_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export function loadProjects(): Project[] {
   if (typeof window === "undefined") return INITIAL_PROJECTS;

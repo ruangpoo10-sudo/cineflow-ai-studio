@@ -13,15 +13,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const headerHfToken = request.headers.get("x-hf-token")?.trim() || undefined;
+
     const result = await generateSceneImageWithAI({
       prompt: body.prompt.trim(),
       sceneTitle: body.sceneTitle,
       slugline: body.slugline,
       visualStyle: body.visualStyle || "Neo-Noir Tungsten",
       aspectRatio: body.aspectRatio || "16:9",
+      hfToken: headerHfToken,
     });
 
-    if ((result.mode === "gemini" || result.mode === "pollinations") && result.imageUrl) {
+    if (
+      (result.mode === "huggingface" ||
+        result.mode === "gemini" ||
+        result.mode === "pollinations") &&
+      result.imageUrl
+    ) {
       return NextResponse.json(result);
     }
 

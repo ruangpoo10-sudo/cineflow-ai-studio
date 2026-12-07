@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   Film,
+  KeyRound,
   LayoutGrid,
   Menu,
   Play,
@@ -19,7 +20,9 @@ import { formatDurationShort, getTotalDuration } from "@/lib/cinemaUtils";
 interface StudioHeaderProps {
   project: Project;
   activeTab: WorkspaceTab;
+  hasHfToken: boolean;
   onTabChange: (tab: WorkspaceTab) => void;
+  onOpenApiKeyModal: () => void;
   onOpenVideoStudio: () => void;
   onPlayAnimatic: () => void;
   onExportScreenplay: () => void;
@@ -30,7 +33,9 @@ interface StudioHeaderProps {
 export function StudioHeader({
   project,
   activeTab,
+  hasHfToken,
   onTabChange,
+  onOpenApiKeyModal,
   onOpenVideoStudio,
   onPlayAnimatic,
   onExportScreenplay,
@@ -133,18 +138,33 @@ export function StudioHeader({
         </button>
       </nav>
 
-      {/* Right: Preview, Export & Generate Video CTA */}
+      {/* Right: Key, Preview, Export & Generate Video CTA */}
       <div className="order-2 sm:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button
+          id="btn-open-api-key"
+          type="button"
+          onClick={onOpenApiKeyModal}
+          title="ตั้งค่าคีย์สร้างภาพ AI ฟรี (Hugging Face FLUX)"
+          className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+            hasHfToken
+              ? "bg-[#34c77b]/12 border-[#34c77b]/40 text-[#5ee09a]"
+              : "bg-white/5 hover:bg-white/10 border-white/10 text-[#d5d7de]"
+          }`}
+        >
+          <KeyRound className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">{hasHfToken ? "FLUX พร้อมใช้" : "คีย์ภาพฟรี"}</span>
+        </button>
+
         <button
           id="btn-play-animatic"
           type="button"
           onClick={onPlayAnimatic}
           disabled={project.scenes.length === 0}
-          title="ดูพรีวิวแบบเร็ว"
+          title="ดูพรีวิวพร้อมเสียง"
           className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 border border-white/10 text-xs font-medium text-[#d5d7de] flex items-center gap-1.5 transition-colors cursor-pointer"
         >
           <Play className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">พรีวิว</span>
+          <span className="hidden lg:inline">พรีวิว</span>
         </button>
 
         <div className="relative" ref={menuRef}>
@@ -155,7 +175,7 @@ export function StudioHeader({
             className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#d5d7de] flex items-center gap-1 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">ส่งออก</span>
+            <span className="hidden xl:inline">ส่งออก</span>
             <ChevronDown className="w-3 h-3 opacity-60" />
           </button>
 
