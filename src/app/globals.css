@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #0b0c0e;
+  --bg-panel: #121418;
+  --bg-elevated: #181b21;
+  --bg-hover: #20242c;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --text-primary: #f3f2ec;
+  --text-secondary: #9fa3ad;
+  --text-muted: #6c707d;
+  --accent-amber: #e5a93c;
+  --accent-amber-bright: #f2bc57;
+  --accent-amber-soft: rgba(229, 169, 60, 0.14);
+  --status-locked: #34c77b;
+  --status-danger: #e05a5a;
+}
+
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --font-sans: var(--font-plus-jakarta), var(--font-noto-thai), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-plus-jakarta), var(--font-noto-thai), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle cinema darkroom surface depth */
+.studio-panel {
+  background: linear-gradient(180deg, rgba(24, 27, 33, 0.92) 0%, rgba(16, 18, 22, 0.98) 100%);
+  border: 1px solid var(--border-subtle);
+}
+
+.studio-card {
+  background: linear-gradient(180deg, #171a20 0%, #121419 100%);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 180ms ease, transform 180ms ease, background-color 180ms ease;
+}
+
+.studio-card:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.studio-card-active {
+  background: linear-gradient(180deg, #1d2027 0%, #15171d 100%);
+  border: 1px solid rgba(229, 169, 60, 0.65);
+  box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.85);
+}
+
+/* Film sprocket perforated strip accent */
+.film-sprockets {
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.14) 1.5px, transparent 1.5px);
+  background-size: 16px 8px;
+}
+
+/* Refined darkroom scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Animatic camera movement simulations */
+@keyframes cam-dolly-in {
+  from {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.1) translate3d(0, -1%, 0);
+  }
+}
+
+@keyframes cam-dolly-out {
+  from {
+    transform: scale(1.1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cam-pan-right {
+  from {
+    transform: scale(1.08) translate3d(-2.5%, 0, 0);
+  }
+  to {
+    transform: scale(1.08) translate3d(2.5%, 0, 0);
+  }
+}
+
+@keyframes cam-pan-left {
+  from {
+    transform: scale(1.08) translate3d(2.5%, 0, 0);
+  }
+  to {
+    transform: scale(1.08) translate3d(-2.5%, 0, 0);
+  }
+}
+
+@keyframes cam-crane-up {
+  from {
+    transform: scale(1.08) translate3d(0, 2.5%, 0);
+  }
+  to {
+    transform: scale(1.03) translate3d(0, -2.5%, 0);
+  }
+}
+
+@keyframes cam-handheld {
+  0% {
+    transform: scale(1.05) translate3d(0, 0, 0);
+  }
+  25% {
+    transform: scale(1.055) translate3d(0.6%, -0.5%, 0);
+  }
+  50% {
+    transform: scale(1.05) translate3d(-0.5%, 0.6%, 0);
+  }
+  75% {
+    transform: scale(1.06) translate3d(0.4%, 0.3%, 0);
+  }
+  100% {
+    transform: scale(1.05) translate3d(0, 0, 0);
+  }
+}

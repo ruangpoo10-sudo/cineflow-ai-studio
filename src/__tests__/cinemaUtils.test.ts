@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import {
+  formatDurationShort,
+  formatTimecode,
+  generateConceptBoardDataUri,
+  getSceneStartTimes,
+  getTotalDuration,
+  parseScreenplayToScenes,
+  scenesToScreenplay,
+} from "@/lib/cinemaUtils";
+import { INITIAL_PROJECTS } from "@/lib/seedData";
+import { enhanceSceneWithAI, generateAIScript } from "@/lib/aiEngine";
+
+describe("cinemaUtils", () => {
+  it("formats SMPTE timecode accurately across frame rates", () => {
+    expect(formatTimecode(0, 24)).toBe("00:00:00:00");
+    expect(formatTimecode(65.5, 24)).toBe("00:01:05:12");
+    expect(formatTimecode(3661.2, 30)).toBe("01:01:01:06");
+  });
+
+  it("formats short durations and calculates cumulative scene start times", () => {
+    const scenes = INITIAL_PROJECTS[0].scenes;
+    expect(getTotalDuration(scenes)).toBe(35);
+    expect(formatDurationShort(35)).toBe("35s");
+    expect(formatDurationShort(78)).toBe("1m 18s");
+    expect(getSceneStartTimes(scenes)).toEqual([0, 7, 15, 20, 26]);
+  });
+
+  it("round-trips scenes to screenplay and parses back accurately", () => {
+    const project = INITIAL_PROJECTS[0];
+    const script = scenesToScreenplay(project);
+    const parsed = parseScreenplayToScenes(script, []);
+
+    expect(parsed).toHaveLength(project.scenes.length);
+    expect(parsed[0].slugline).toBe("EXT. YAOWARAT ALLEYWAY - NIGHT");
+    expect(parsed[0].shotType).toBe("Establishing");
+    expect(parsed[0].lens).toBe("24mm");
+    expect(parsed[0].durationSec).toBe(7);
+  });
+
+  it("generates valid SVG data URI for director concept boards", () => {
+    const uri = generateConceptBoardDataUri(INITIAL_PROJECTS[0].scenes[2]);
+    expect(uri.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
+    expect(decodeURIComponent(uri)).toContain('data-scene="3"');
+  });
+});
+
+describe("aiEngine fallback", () => {
+  it("generates structured multi-scene script and storyboard via Studio Engine", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const res = await generateAIScript({
+        premise: "นักดนตรีแจ๊สค้นพบเทปเพลงเก่าในคืนฝนตก",
+        genre: "Neo-Noir Drama",
+        visualStyle: "Neo-Noir Tungsten",
+        sceneCount: 4,
+        language: "th",
+      });
+
+      expect(res.mode).toBe("studio-engine");
+      expect(res.scenes).toHaveLength(4);
+      expect(res.scriptContent).toContain("SCENE 01");
+      expect(res.scenes[0].visualPrompt.length).toBeGreaterThan(20);
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+    }
+  });
+
+  it("enhances scene cinematography with shot, lens, and lighting suggestions", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const res = await enhanceSceneWithAI({
+        sceneTitle: "Rooftop Confrontation",
+        slugline: "EXT. ROOFTOP - NIGHT",
+        action: "Two silhouettes face each other under flickering amber lights.",
+        visualStyle: "Neo-Noir Tungsten",
+        language: "en",
+      });
+
+      expect(res.mode).toBe("studio-engine");
+      expect(res.visualPrompt).toContain("Neo-Noir Tungsten");
+      expect(res.lens).toBe("24mm");
+      expect(res.shotType).toBe("Wide");
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+    }
+  });
+});
