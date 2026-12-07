@@ -14,6 +14,7 @@ export async function POST(request: NextRequest) {
     }
 
     const headerHfToken = request.headers.get("x-hf-token")?.trim() || undefined;
+    const headerGeminiKey = request.headers.get("x-gemini-key")?.trim() || undefined;
 
     const result = await generateSceneImageWithAI({
       prompt: body.prompt.trim(),
@@ -22,6 +23,7 @@ export async function POST(request: NextRequest) {
       visualStyle: body.visualStyle || "Neo-Noir Tungsten",
       aspectRatio: body.aspectRatio || "16:9",
       hfToken: headerHfToken,
+      geminiKey: headerGeminiKey,
     });
 
     if (

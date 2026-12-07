@@ -1,13 +1,16 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { AlertTriangle, X } from "lucide-react";
 import { Project, Scene, WorkspaceTab } from "@/lib/types";
 import { INITIAL_PROJECTS } from "@/lib/seedData";
 import {
   compressImageDataUri,
   downloadTextFile,
+  loadGeminiKey,
   loadHfToken,
   loadProjects,
+  saveGeminiKey,
   saveHfToken,
   saveProjects,
 } from "@/lib/storage";
@@ -35,7 +38,9 @@ export default function CineFlowStudioPage() {
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [isVideoStudioOpen, setIsVideoStudioOpen] = useState(false);
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
+  const [geminiKey, setGeminiKey] = useState("");
   const [hfToken, setHfToken] = useState("");
+  const [aiWarning, setAiWarning] = useState<string | null>(null);
   const [animaticState, setAnimaticState] = useState<{ open: boolean; startIdx: number }>({
     open: false,
     startIdx: 0,
@@ -52,6 +57,7 @@ export default function CineFlowStudioPage() {
       setProjects(loaded);
       setActiveProjectId(loaded[0]?.id ?? INITIAL_PROJECTS[0].id);
       setSelectedSceneId(loaded[0]?.scenes[0]?.id ?? null);
+      setGeminiKey(loadGeminiKey());
       setHfToken(loadHfToken());
       setHydrated(true);
     });
@@ -70,7 +76,7 @@ export default function CineFlowStudioPage() {
     setToast(msg);
     setTimeout(() => {
       setToast((current) => (current === msg ? null : current));
-    }, 3800);
+    }, 4200);
   };
 
   const activeProject =
@@ -198,9 +204,8 @@ export default function CineFlowStudioPage() {
         `${targetScene.shotType} shot, ${targetScene.title}, ${targetScene.action}`;
 
       const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (hfToken.trim()) {
-        headers["x-hf-token"] = hfToken.trim();
-      }
+      if (hfToken.trim()) headers["x-hf-token"] = hfToken.trim();
+      if (geminiKey.trim()) headers["x-gemini-key"] = geminiKey.trim();
 
       const res = await fetch("/api/ai/image", {
         method: "POST",
@@ -334,7 +339,7 @@ export default function CineFlowStudioPage() {
       <StudioHeader
         project={activeProject}
         activeTab={activeTab}
-        hasHfToken={Boolean(hfToken.trim())}
+        hasHfToken={Boolean(hfToken.trim() || geminiKey.trim())}
         onTabChange={setActiveTab}
         onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         onOpenVideoStudio={() => setIsVideoStudioOpen(true)}
@@ -343,6 +348,35 @@ export default function CineFlowStudioPage() {
         onExportJson={handleExportJson}
         onToggleSidebar={() => setIsSidebarOpen((o) => !o)}
       />
+
+      {/* Transparent AI Diagnostic Warning Banner (shown only if Gemini fell back to template) */}
+      {aiWarning && (
+        <div className="px-4 py-2.5 bg-[#e5a93c]/14 border-b border-[#e5a93c]/35 flex flex-wrap items-center justify-between gap-2 text-xs text-[#f6dfb0]">
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 text-[#e5a93c] shrink-0 mt-0.5" />
+            <span className="break-words">
+              <strong>ใช้บทตัวอย่างสำรองชั่วคราว:</strong> {aiWarning}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsApiKeyModalOpen(true)}
+              className="h-7 px-2.5 rounded-md bg-[#e5a93c] text-[#0b0c0e] text-[11px] font-semibold cursor-pointer"
+            >
+              ทดสอบ / แก้คีย์ AI
+            </button>
+            <button
+              type="button"
+              onClick={() => setAiWarning(null)}
+              className="p-1 rounded hover:bg-white/10 text-[#f6dfb0] cursor-pointer"
+              aria-label="ปิดข้อความแจ้งเตือน"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
         <ProjectSidebar
@@ -404,6 +438,7 @@ export default function CineFlowStudioPage() {
         ) : (
           <ScriptWorkspace
             project={activeProject}
+            geminiKey={geminiKey}
             onUpdateScript={(scriptContent) =>
               updateActiveProject((proj) => ({ ...proj, scriptContent }))
             }
@@ -420,6 +455,8 @@ export default function CineFlowStudioPage() {
               scriptContent,
               scenes,
               mode,
+              model,
+              aiError,
               autoGenerateImages,
             }) => {
               const next = reindexScenes(scenes);
@@ -432,11 +469,22 @@ export default function CineFlowStudioPage() {
               }));
               setSelectedSceneId(next[0]?.id ?? null);
               setActiveTab("storyboard");
-              notify(
-                `สร้างบทและ ${next.length} ฉากสำเร็จ (${
-                  mode === "gemini" ? "Gemini AI" : "Studio Engine"
-                })${autoGenerateImages ? " — กำลังสร้างภาพ AI ให้อัตโนมัติ..." : ""}`
-              );
+
+              if (mode === "gemini") {
+                setAiWarning(null);
+                notify(
+                  `สร้างบทจริงด้วย Gemini (${model || "AI"}) เสร็จแล้ว ${next.length} ฉาก${
+                    autoGenerateImages ? " — กำลังสร้างภาพ..." : ""
+                  }`
+                );
+              } else {
+                setAiWarning(
+                  aiError ||
+                    "เชื่อมต่อ Gemini API ไม่สำเร็จ จึงใช้โครงบทสำรองชั่วคราว (กดทดสอบคีย์เพื่อดูสาเหตุ)"
+                );
+                notify("เชื่อมต่อ Gemini ไม่สำเร็จ — ดูสาเหตุด้านบนหน้าจอ");
+              }
+
               if (autoGenerateImages) {
                 void generateImagesBatch(next);
               }
@@ -454,16 +502,16 @@ export default function CineFlowStudioPage() {
       {isApiKeyModalOpen && (
         <ApiKeyModal
           isOpen={isApiKeyModalOpen}
-          currentToken={hfToken}
+          currentGeminiKey={geminiKey}
+          currentHfToken={hfToken}
           onClose={() => setIsApiKeyModalOpen(false)}
-          onSaveToken={(nextToken) => {
-            setHfToken(nextToken);
-            saveHfToken(nextToken);
-            notify(
-              nextToken
-                ? "บันทึกคีย์ Hugging Face FLUX เรียบร้อยแล้ว! กดสร้างภาพ AI ได้เลย"
-                : "ลบคีย์ Hugging Face ออกจากเครื่องนี้แล้ว"
-            );
+          onSaveKeys={({ geminiKey: nextGemini, hfToken: nextHf }) => {
+            setGeminiKey(nextGemini);
+            setHfToken(nextHf);
+            saveGeminiKey(nextGemini);
+            saveHfToken(nextHf);
+            setAiWarning(null);
+            notify("บันทึกการตั้งค่าคีย์ AI เรียบร้อยแล้ว!");
           }}
         />
       )}

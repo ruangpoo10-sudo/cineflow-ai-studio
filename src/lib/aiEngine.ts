@@ -17,9 +17,11 @@ const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models
 const TEXT_MODEL_CHAIN = [
   "gemini-3.5-flash-lite",
   "gemini-3.6-flash",
-  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
+  "gemini-2.0-flash",
 ];
 
 const IMAGE_MODEL_CHAIN = [
@@ -35,46 +37,6 @@ const TTS_MODEL_CHAIN = [
   "gemini-2.5-flash-preview-tts",
 ];
 
-async function callGeminiJson<T>(prompt: string): Promise<T | null> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-
-  for (const model of TEXT_MODEL_CHAIN) {
-    try {
-      const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.75,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-
-      if (!response.ok) continue;
-      const data = await response.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) continue;
-
-      const cleaned = rawText
-        .replace(/^```json\s*/i, "")
-        .replace(/^```\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      return JSON.parse(cleaned) as T;
-    } catch {
-      continue;
-    }
-  }
-
-  return null;
-}
-
 const HF_IMAGE_BASE = "https://router.huggingface.co/hf-inference/models";
 
 const HF_IMAGE_MODEL_CHAIN = [
@@ -83,6 +45,203 @@ const HF_IMAGE_MODEL_CHAIN = [
   "stabilityai/stable-diffusion-3-medium-diffusers",
 ];
 
+function extractJsonObject<T>(rawText: string): T | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function discoverGeminiTextModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(GEMINI_API_BASE, {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const candidates = (data.models || [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => (m.name || "").replace(/^models\//, ""))
+      .filter(
+        (name) =>
+          name.startsWith("gemini-") &&
+          !name.includes("image") &&
+          !name.includes("tts") &&
+          !name.includes("embedding") &&
+          !name.includes("live") &&
+          !name.includes("audio")
+      );
+    // Prefer flash models first
+    candidates.sort((a, b) => {
+      const aFlash = a.includes("flash") ? 0 : 1;
+      const bFlash = b.includes("flash") ? 0 : 1;
+      return aFlash - bFlash;
+    });
+    return candidates.slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+interface GeminiCallOutcome<T> {
+  data: T | null;
+  model?: string;
+  error?: string;
+  status?: number;
+}
+
+async function callGeminiJson<T>(
+  prompt: string,
+  overrideApiKey?: string
+): Promise<GeminiCallOutcome<T>> {
+  const apiKey = overrideApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      data: null,
+      error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในระบบ (ตรวจสอบ Vercel Environment Variables หรือกดปุ่มคีย์ด้านบน)",
+    };
+  }
+
+  let lastStatus = 0;
+  let lastMessage = "";
+
+  const tryModels = async (models: string[]): Promise<GeminiCallOutcome<T> | null> => {
+    for (const model of models) {
+      // Do NOT pass deprecated `temperature` (removed on Gemini 3.5+ models).
+      // Try JSON responseMimeType first, then plain prompt if rejected with 400.
+      const payloads = [
+        {
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" },
+        },
+        {
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+        },
+      ];
+
+      for (const body of payloads) {
+        try {
+          const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(25000),
+          });
+
+          if (!response.ok) {
+            lastStatus = response.status;
+            try {
+              const errJson = (await response.json()) as {
+                error?: { message?: string; status?: string };
+              };
+              lastMessage =
+                errJson?.error?.message || errJson?.error?.status || `HTTP ${response.status}`;
+            } catch {
+              lastMessage = `HTTP ${response.status}`;
+            }
+
+            // Auth error (401/403) won't succeed on other payloads for same model
+            if (response.status === 401 || response.status === 403) {
+              return {
+                data: null,
+                status: response.status,
+                error: `Gemini ปฏิเสธคีย์ API (${response.status}): ${lastMessage}`,
+              };
+            }
+            if (response.status === 400) continue; // try payload without responseMimeType
+            break; // try next model on 404/429/500
+          }
+
+          const data = await response.json();
+          const parts = data?.candidates?.[0]?.content?.parts as
+            | Array<{ text?: string }>
+            | undefined;
+          const rawText = parts?.map((p) => p.text || "").join("\n").trim();
+          if (!rawText) continue;
+
+          const parsed = extractJsonObject<T>(rawText);
+          if (parsed) {
+            return { data: parsed, model };
+          }
+          lastMessage = "AI ตอบกลับไม่ตรงรูปแบบ JSON";
+        } catch (err) {
+          lastMessage = err instanceof Error ? err.message : "เชื่อมต่อ Gemini ไม่สำเร็จ";
+        }
+      }
+    }
+    return null;
+  };
+
+  // Pass 1: Try known fast Gemini models
+  const firstPass = await tryModels(TEXT_MODEL_CHAIN);
+  if (firstPass) return firstPass;
+
+  // Pass 2: Dynamically discover models enabled on this exact API key
+  const discovered = await discoverGeminiTextModels(apiKey);
+  const unseen = discovered.filter((m) => !TEXT_MODEL_CHAIN.includes(m));
+  if (unseen.length > 0) {
+    const secondPass = await tryModels(unseen);
+    if (secondPass) return secondPass;
+  }
+
+  return {
+    data: null,
+    status: lastStatus,
+    error: lastStatus
+      ? `เรียก Gemini ไม่สำเร็จ (${lastStatus}): ${lastMessage}`
+      : `เรียก Gemini ไม่สำเร็จ: ${lastMessage || "ไม่ตอบสนอง"}`,
+  };
+}
+
+export async function testAIConnection(options?: {
+  geminiKey?: string;
+  hfToken?: string;
+}): Promise<{
+  hasEnvGeminiKey: boolean;
+  hasEnvHfToken: boolean;
+  geminiOk: boolean;
+  geminiModel?: string;
+  geminiError?: string;
+}> {
+  const hasEnvGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasEnvHfToken = Boolean(process.env.HF_TOKEN?.trim());
+
+  const testResult = await callGeminiJson<{ ok: boolean }>(
+    'Respond with strictly this JSON: {"ok": true}',
+    options?.geminiKey
+  );
+
+  return {
+    hasEnvGeminiKey,
+    hasEnvHfToken,
+    geminiOk: Boolean(testResult.data?.ok),
+    geminiModel: testResult.model,
+    geminiError: testResult.data?.ok ? undefined : testResult.error,
+  };
+}
+
 export interface AIImageRequest {
   prompt: string;
   sceneTitle?: string;
@@ -90,6 +249,7 @@ export interface AIImageRequest {
   visualStyle: VisualStyle;
   aspectRatio: AspectRatio;
   hfToken?: string;
+  geminiKey?: string;
 }
 
 export interface AIImageResponse {
@@ -179,7 +339,7 @@ async function generateWithHuggingFace(
 }
 
 export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AIImageResponse> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = req.geminiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
   const hfToken = req.hfToken?.trim() || process.env.HF_TOKEN?.trim();
 
   const fullPrompt = [
@@ -194,7 +354,6 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
 
   let lastHfStatus = 0;
 
-  // 1. Primary free-credit provider when HF_TOKEN is configured: Hugging Face FLUX.1-schnell
   if (hfToken) {
     const hfResult = await generateWithHuggingFace(fullPrompt, req.aspectRatio, hfToken);
     if (hfResult.imageUrl) {
@@ -207,7 +366,6 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
     lastHfStatus = hfResult.status ?? 0;
   }
 
-  // 2. Google Gemini Nano Banana image models
   const geminiRatio = mapGeminiAspectRatio(req.aspectRatio);
   let lastStatus = 0;
 
@@ -215,14 +373,14 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
     for (const model of IMAGE_MODEL_CHAIN) {
       const payloadVariants = [
         {
-          contents: [{ parts: [{ text: fullPrompt }] }],
+          contents: [{ role: "user", parts: [{ text: fullPrompt }] }],
           generationConfig: {
             responseModalities: ["IMAGE"],
             imageConfig: { aspectRatio: geminiRatio },
           },
         },
         {
-          contents: [{ parts: [{ text: fullPrompt }] }],
+          contents: [{ role: "user", parts: [{ text: fullPrompt }] }],
           generationConfig: {
             responseModalities: ["IMAGE", "TEXT"],
           },
@@ -238,6 +396,7 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
               "x-goog-api-key": apiKey,
             },
             body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(35000),
           });
 
           if (!response.ok) {
@@ -267,7 +426,6 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
     }
   }
 
-  // 3. Secondary fallback: Pollinations Classic endpoint
   if (apiKey || hfToken) {
     try {
       const shortPrompt = `${req.prompt.slice(0, 260)}, ${req.visualStyle}, cinematic film still, ultra detailed, no text`;
@@ -301,14 +459,14 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
 
   const friendlyError =
     !apiKey && !hfToken
-      ? "ยังไม่ได้ตั้งค่า HF_TOKEN หรือ GEMINI_API_KEY — กดปุ่ม 🔑 คีย์ภาพฟรี ด้านบนเพื่อใส่คีย์ Hugging Face ได้เลย"
+      ? "ยังไม่ได้ตั้งค่า HF_TOKEN หรือ GEMINI_API_KEY — กดปุ่ม 🔑 ด้านบนเพื่อตั้งค่าคีย์"
       : lastHfStatus === 401 || lastHfStatus === 403
         ? "คีย์ Hugging Face (HF_TOKEN) ไม่ถูกต้อง หรือยังไม่ได้เปิดสิทธิ์ Make calls to Inference Providers"
         : lastHfStatus === 402
-          ? "เครดิตฟรีรายเดือนของ Hugging Face เดือนนี้หมดแล้ว"
+          ? "บัญชี Hugging Face ฟรีไม่มีเครดิต Inference (ต้องเติมเครดิตหรือเปิด Billing ใน Google AI Studio)"
           : lastStatus === 429
-            ? "โควตาสร้างภาพของ Gemini Free Tier เต็ม — แนะนำกดปุ่ม 🔑 คีย์ภาพฟรี ด้านบนเพื่อใส่ Hugging Face Token (ฟรี ไม่ต้องผูกบัตร)"
-            : `สร้างภาพ AI ไม่สำเร็จชั่วคราว (รหัส ${lastHfStatus || lastStatus || "timeout"}) ลองกดใหม่อีกครั้ง`;
+            ? "โควตาสร้างภาพ Gemini Free Tier เต็ม (limit 0) — ต้องเปิด Billing บน Google AI Studio หรืออัปโหลดรูปจากแอป Gemini Pro ของคุณเองครับ"
+            : `สร้างภาพ AI ไม่สำเร็จชั่วคราว (รหัส ${lastHfStatus || lastStatus || "timeout"})`;
 
   return {
     mode: "fallback",
@@ -323,8 +481,11 @@ export interface AIVoiceoverResponse {
   error?: string;
 }
 
-export async function generateVoiceoverWithAI(text: string): Promise<AIVoiceoverResponse> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+export async function generateVoiceoverWithAI(
+  text: string,
+  overrideApiKey?: string
+): Promise<AIVoiceoverResponse> {
+  const apiKey = overrideApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return { error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY" };
   }
@@ -340,6 +501,7 @@ export async function generateVoiceoverWithAI(text: string): Promise<AIVoiceover
         body: JSON.stringify({
           contents: [
             {
+              role: "user",
               parts: [
                 {
                   text: `Read the following narration naturally and cinematically:\n${text}`,
@@ -381,7 +543,10 @@ export async function generateVoiceoverWithAI(text: string): Promise<AIVoiceover
   return { error: "โมเดลเสียงพากย์ AI ยังไม่พร้อมใช้งานสำหรับคีย์นี้" };
 }
 
-export async function generateAIScript(req: AIScriptRequest): Promise<AIScriptResponse> {
+export async function generateAIScript(
+  req: AIScriptRequest,
+  overrideGeminiKey?: string
+): Promise<AIScriptResponse & { model?: string; aiError?: string }> {
   const safeCount = Math.max(2, Math.min(8, Number(req.sceneCount) || 4));
   const langLabel =
     req.language === "th"
@@ -389,22 +554,23 @@ export async function generateAIScript(req: AIScriptRequest): Promise<AIScriptRe
       : "English";
 
   const prompt = `You are a veteran film director and screenwriter in CineFlow AI Studio.
-Create a ${safeCount}-scene film treatment and storyboard breakdown for the premise: "${req.premise}".
-Genre: ${req.genre}. Visual Style: ${req.visualStyle}. Language for titles/action/dialogue: ${langLabel}.
+Create a completely original, vivid, specific ${safeCount}-scene script and storyboard breakdown strictly based on this premise: "${req.premise}".
+Every scene title, action, and dialogue MUST be specifically written for "${req.premise}" — never use generic filler lines.
+Genre: ${req.genre}. Visual Style: ${req.visualStyle}. Language for title, logline, scene titles, action, dialogue, lighting, and soundCue: ${langLabel}.
 
-Return valid JSON matching this exact shape:
+Return ONLY valid JSON matching this exact shape:
 {
-  "title": "Short evocative film title",
+  "title": "Evocative film title",
   "logline": "One compelling sentence",
   "scenes": [
     {
       "sceneNumber": 1,
       "slugline": "EXT. LOCATION - NIGHT",
-      "title": "Short scene title",
-      "action": "Visual, filmable 2-sentence action description",
-      "dialogue": "CHARACTER\\nLine of dialogue (or empty string if purely visual)",
+      "title": "Specific scene title",
+      "action": "Visual, filmable 2-sentence action description specific to the story",
+      "dialogue": "CHARACTER\\nSpecific compelling line of dialogue for this story",
       "soundCue": "Specific ambient and score cue",
-      "visualPrompt": "Detailed English cinematography prompt for image/video generation matching ${req.visualStyle}",
+      "visualPrompt": "Detailed English cinematography prompt for image generation matching ${req.visualStyle}",
       "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",
       "cameraMovement": "Static | Slow Dolly In | Dolly Out | Tracking Shot | Pan Left | Pan Right | Crane Up | Handheld",
       "lens": "18mm | 24mm | 35mm | 50mm | 85mm | 135mm",
@@ -416,8 +582,13 @@ Return valid JSON matching this exact shape:
   ]
 }`;
 
-  const geminiResult = await callGeminiJson<Omit<AIScriptResponse, "mode" | "scriptContent">>(prompt);
-  if (geminiResult?.scenes?.length) {
+  const outcome = await callGeminiJson<Omit<AIScriptResponse, "mode" | "scriptContent">>(
+    prompt,
+    overrideGeminiKey
+  );
+
+  if (outcome.data?.scenes?.length) {
+    const geminiResult = outcome.data;
     const normalizedScenes = geminiResult.scenes.slice(0, safeCount).map((sc, idx) => ({
       ...sc,
       sceneNumber: idx + 1,
@@ -436,6 +607,7 @@ Return valid JSON matching this exact shape:
 
     return {
       mode: "gemini",
+      model: outcome.model,
       title: geminiResult.title,
       logline: geminiResult.logline,
       scriptContent,
@@ -443,7 +615,11 @@ Return valid JSON matching this exact shape:
     };
   }
 
-  return buildStudioEngineScript(req, safeCount);
+  const fallback = buildStudioEngineScript(req, safeCount);
+  return {
+    ...fallback,
+    aiError: outcome.error,
+  };
 }
 
 function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptResponse {
@@ -454,8 +630,8 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       : "A lone traveler searching for a lost memory at midnight");
   const isThai = req.language === "th";
 
-  const shortWords = premise.split(/\s+/).slice(0, 4).join(" ");
-  const title = isThai ? `โปรเจกต์: ${shortWords}` : `Untitled: ${shortWords}`;
+  const shortWords = premise.split(/\s+/).slice(0, 5).join(" ");
+  const title = isThai ? shortWords : `Untitled: ${shortWords}`;
 
   const beatTemplates: Array<{
     slug: string;
@@ -469,99 +645,99 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
     duration: number;
     actionTh: (p: string) => string;
     actionEn: (p: string) => string;
-    dialogueTh: string;
-    dialogueEn: string;
+    dialogueTh: (p: string) => string;
+    dialogueEn: (p: string) => string;
     sound: string;
   }> = [
     {
-      slug: "EXT. CITY HORIZON - DUSK",
-      titleTh: "เปิดฉากบรรยากาศโลกของเรื่อง",
+      slug: "EXT. OPENING LOCATION - NIGHT",
+      titleTh: "เปิดบรรยากาศเริ่มต้น",
       titleEn: "Opening Atmosphere",
       shot: "Establishing",
       move: "Slow Dolly In",
       lens: "24mm",
-      lighting: "แสงไฟสีอำพันอบอุ่นตัดเงายามพลบค่ำ",
+      lighting: "แสงไฟสีอำพันอบอุ่นตัดเงายามค่ำคืน",
       palette: "amber",
       duration: 6,
       actionTh: (p) =>
-        `ภาพมุมกว้างเผยบรรยากาศหลักของเรื่อง "${p}" แสงไฟสีอำพันสะท้อนผ่านม่านหมอกยามค่ำ กล้องค่อยๆ เคลื่อนเข้าหาจุดศูนย์กลางของเรื่องราว`,
+        `ภาพมุมกว้างเปิดฉากโลกของ "${p}" บรรยากาศเงียบสงัดจนได้ยินเสียงรอบตัว กล้องค่อยๆ เคลื่อนเข้าหาจุดเริ่มต้นของเหตุการณ์`,
       actionEn: (p) =>
-        `Wide atmospheric establishing frame introducing "${p}". Golden practical lights glimmer through evening haze as the camera slowly pushes toward the central figure.`,
-      dialogueTh: `ผู้บรรยาย\nทุกเรื่องราวเริ่มต้นในวินาทีที่เราตัดสินใจหันหลังกลับไปมอง`,
-      dialogueEn: `NARRATOR (V.O.)\nEvery turning point begins in the quiet second before anyone notices.`,
-      sound: "เสียงลมยามค่ำ เสียงเมืองไกลๆ และซินธ์อุ่นๆ เบาๆ",
+        `Wide establishing frame introducing "${p}". Soft light cuts through evening haze as the camera slowly pushes forward.`,
+      dialogueTh: (p) => `ผู้บรรยาย\nคุณเคยได้ยินเรื่อง "${p}" ไหม... เรื่องทั้งหมดเริ่มขึ้นคืนนี้`,
+      dialogueEn: (p) => `NARRATOR (V.O.)\nEverything about "${p}" began on a night just like this.`,
+      sound: "เสียงบรรยากาศยามค่ำและโน้ตเปียโนแผ่วเบา",
     },
     {
-      slug: "INT. WORKSPACE / CORRIDOR - NIGHT",
-      titleTh: "เปิดตัวตัวละครและแรงจูงใจ",
-      titleEn: "Character & Inciting Detail",
+      slug: "INT. MAIN SCENE - NIGHT",
+      titleTh: "จุดเริ่มต้นของเหตุการณ์",
+      titleEn: "Inciting Moment",
       shot: "Medium Close-Up",
       move: "Static",
       lens: "50mm",
-      lighting: "แสงหลักด้านข้างนุ่มนวลพร้อมแสงริมไลต์คมชัด",
+      lighting: "แสงด้านข้างเน้นอารมณ์บนใบหน้า",
       palette: "slate",
       duration: 7,
       actionTh: (p) =>
-        `ตัวละครเอกหยุดมองวัตถุสำคัญที่เชื่อมโยงกับ "${p}" แววตาเต็มไปด้วยความลังเลและความมุ่งมั่น แสงเงาพาดผ่านใบหน้าอย่างมีมิติ`,
+        `ตัวละครหลักเผชิญหน้ากับสิ่งแรกที่เกี่ยวข้องกับ "${p}" สีหน้าเริ่มเปลี่ยนจากความสงบเป็นความสงสัย`,
       actionEn: (p) =>
-        `Our protagonist studies a tactile clue tied to "${p}". Subtle reflections dance across their face as stillness builds tension in the frame.`,
-      dialogueTh: `ตัวเอก\nถ้าไม่ลงมือคืนนี้ เราอาจไม่มีโอกาสครั้งที่สอง`,
-      dialogueEn: `PROTAGONIST\nIf we miss this window tonight, we lose the only proof left.`,
-      sound: "เสียงนาฬิกาเดินเบาๆ และเชลโล่โน้ตต่ำ",
+        `Our protagonist confronts the first unmistakable sign of "${p}", tension building in stillness.`,
+      dialogueTh: (p) => `ตัวเอก\nเดี๋ยวก่อน... นี่มันเกี่ยวกับ "${p}" จริงๆ เหรอ`,
+      dialogueEn: (p) => `PROTAGONIST\nWait... is this really connected to "${p}"?`,
+      sound: "เสียงลมหายใจและดนตรีสายกดต่ำ",
     },
     {
-      slug: "EXT. TRANSIT PASSAGE - NIGHT",
-      titleTh: "จุดพลิกผันและการเคลื่อนไหว",
-      titleEn: "Momentum & Escalation",
+      slug: "EXT. PASSAGEWAY - NIGHT",
+      titleTh: "จังหวะเร่งเร้าและจุดพลิกผัน",
+      titleEn: "Escalation",
       shot: "Medium",
       move: "Tracking Shot",
       lens: "35mm",
-      lighting: "แสงไฟถนนพาดผ่านเป็นจังหวะและเงาสะท้อนบนพื้นเปียก",
+      lighting: "แสงไฟวาบผ่านเป็นจังหวะ",
       palette: "crimson",
       duration: 6,
       actionTh: (p) =>
-        `กล้องติดตามการเคลื่อนไหวอย่างกระชับท่ามกลางจังหวะที่เร่งเร้า เรื่องราวของ "${p}" เริ่มคลี่คลายสู่ความท้าทายสำคัญ`,
+        `กล้องเคลื่อนตามอย่างกระชั้นชิดเมื่อเหตุการณ์ของ "${p}" ทวีความเข้มข้นขึ้นจนไม่อาจหันหลังกลับได้`,
       actionEn: (p) =>
-        `Fluid lateral tracking shot following urgent motion through flickering lights. The stakes behind "${p}" accelerate with every footstep.`,
-      dialogueTh: "",
-      dialogueEn: "",
-      sound: "เสียงฝีเท้า จังหวะกลองเบาๆ และเสียงรถวิ่งผ่าน",
+        `Tracking shot accelerating through flickering shadows as "${p}" reaches a point of no return.`,
+      dialogueTh: () => "",
+      dialogueEn: () => "",
+      sound: "เสียงฝีเท้า จังหวะหัวใจ และซาวด์เอฟเฟกต์เร่งจังหวะ",
     },
     {
-      slug: "INT. HEART OF THE SCENE - NIGHT",
-      titleTh: "จุดไคลแมกซ์ทางอารมณ์",
-      titleEn: "Emotional Climax",
+      slug: "INT. CLIMAX - NIGHT",
+      titleTh: "จุดพีคของเรื่อง",
+      titleEn: "Climax",
       shot: "Close-Up",
       move: "Slow Dolly In",
       lens: "85mm",
-      lighting: "แสงส่องเน้นจุดเดียวตัดฉากหลังมืดแบบภาพยนตร์",
+      lighting: "แสงเน้นจุดเดียวตัดฉากหลังมืดสนิท",
       palette: "amber",
       duration: 8,
       actionTh: (p) =>
-        `กล้องค่อยๆ ซูมเข้าใกล้สีหน้าและรายละเอียดสำคัญที่เปลี่ยนความหมายทั้งหมดของ "${p}" ความเงียบชั่วครู่ทำให้ทุกเฟรมทรงพลัง`,
+        `กล้องซูมเข้าใกล้ช่วงเวลาสำคัญที่สุดของ "${p}" ความจริงที่ซ่อนอยู่ปรากฏตรงหน้าอย่างชัดเจน`,
       actionEn: (p) =>
-        `Intimate dolly-in isolating the exact revelation at the core of "${p}". Shallow depth of field melts the background into glowing bokeh.`,
-      dialogueTh: `ตัวเอก\nทั้งหมดที่ผ่านมา... คำตอบอยู่ตรงหน้าเรามาตลอด`,
-      dialogueEn: `PROTAGONIST\nAll this time... the answer was right in front of us.`,
-      sound: "เงียบชั่วขณะ ตามด้วยเสียงเครื่องสายที่ค่อยๆ ดังขึ้น",
+        `Tight close-up isolating the decisive moment of "${p}" as the truth finally surfaces.`,
+      dialogueTh: (p) => `ตัวเอก\nตอนนี้ฉันเข้าใจแล้ว... ความหมายที่แท้จริงของ "${p}" คือแบบนี้เอง`,
+      dialogueEn: (p) => `PROTAGONIST\nNow I finally see what "${p}" really meant.`,
+      sound: "เงียบชั่ววินาที ก่อนเสียงดนตรีหลักโหมขึ้น",
     },
     {
-      slug: "EXT. OPEN OVERLOOK - DAWN",
-      titleTh: "บทสรุปและภาพจำสุดท้าย",
-      titleEn: "Resonant Final Frame",
+      slug: "EXT. ENDING OVERLOOK - DAWN",
+      titleTh: "บทสรุปทิ้งท้าย",
+      titleEn: "Final Frame",
       shot: "Wide",
       move: "Crane Up",
       lens: "24mm",
-      lighting: "แสงสีทองยามรุ่งสางพร้อมหมอกบางๆ",
+      lighting: "แสงยามเช้าสีทองอ่อนตัดหมอกบาง",
       palette: "emerald",
       duration: 7,
       actionTh: (p) =>
-        `กล้องเครนยกตัวขึ้นอย่างนุ่มนวล เผยภาพรวมอันกว้างไกลหลังเหตุการณ์ "${p}" ทิ้งความรู้สึกอิ่มเอมและภาพจำที่งดงามก่อนจบเรื่อง`,
+        `กล้องยกตัวสูงขึ้นช้าๆ เผยภาพสุดท้ายหลังเรื่องราว "${p}" จบลง ทิ้งความประทับใจไว้ในเฟรมสุดท้าย`,
       actionEn: (p) =>
-        `The camera cranes gently upward as morning light breaks over the aftermath of "${p}", holding a serene lingering composition before cutting to black.`,
-      dialogueTh: `ผู้บรรยาย\nและนี่คือจุดเริ่มต้นบทใหม่ที่กำลังจะฉายต่อไป`,
-      dialogueEn: `NARRATOR (V.O.)\nAnd just like that, the next reel begins.`,
-      sound: "คอร์ดเปียโนอุ่นๆ ค่อยๆ จางหายไปกับเสียงยามเช้า",
+        `Camera cranes smoothly upward over the quiet aftermath of "${p}", holding the final visual beat.`,
+      dialogueTh: (p) => `ผู้บรรยาย\nและนั่นคือเรื่องราวของ "${p}" ที่จะไม่มีวันลืม`,
+      dialogueEn: () => `NARRATOR (V.O.)\nSome stories stay with you long after the lights fade.`,
+      sound: "คอร์ดเปียโนอุ่นๆ ค่อยๆ จางหาย",
     },
   ];
 
@@ -572,7 +748,7 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       slugline: tpl.slug,
       title: isThai ? tpl.titleTh : tpl.titleEn,
       action: isThai ? tpl.actionTh(premise) : tpl.actionEn(premise),
-      dialogue: isThai ? tpl.dialogueTh : tpl.dialogueEn,
+      dialogue: isThai ? tpl.dialogueTh(premise) : tpl.dialogueEn(premise),
       soundCue: tpl.sound,
       visualPrompt: `${tpl.shot} shot, ${req.visualStyle} aesthetic, ${tpl.slug.toLowerCase()}, inspired by "${premise}", ${tpl.lens} anamorphic lens, atmospheric cinematic lighting, 35mm film grain`,
       shotType: tpl.shot,
@@ -604,7 +780,10 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
   };
 }
 
-export async function enhanceSceneWithAI(req: AIStoryboardRequest): Promise<AIStoryboardResponse> {
+export async function enhanceSceneWithAI(
+  req: AIStoryboardRequest,
+  overrideGeminiKey?: string
+): Promise<AIStoryboardResponse & { model?: string; aiError?: string }> {
   const prompt = `You are a Director of Photography (DP) assisting in CineFlow AI Studio.
 Enhance the cinematography and visual prompt for this scene:
 - Scene Title: ${req.sceneTitle}
@@ -613,7 +792,7 @@ Enhance the cinematography and visual prompt for this scene:
 - Project Visual Style: ${req.visualStyle}
 - Notes Language: ${req.language === "th" ? "Thai" : "English"}
 
-Return valid JSON:
+Return ONLY valid JSON:
 {
   "visualPrompt": "Rich English visual generation prompt with framing, atmosphere, lens texture, and color palette",
   "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",
@@ -624,11 +803,15 @@ Return valid JSON:
   "directorNotes": "Concise directing tip in ${req.language === "th" ? "Thai" : "English"}"
 }`;
 
-  const geminiResult = await callGeminiJson<Omit<AIStoryboardResponse, "mode">>(prompt);
-  if (geminiResult?.visualPrompt) {
+  const outcome = await callGeminiJson<Omit<AIStoryboardResponse, "mode">>(
+    prompt,
+    overrideGeminiKey
+  );
+  if (outcome.data?.visualPrompt) {
     return {
       mode: "gemini",
-      ...geminiResult,
+      model: outcome.model,
+      ...outcome.data,
     };
   }
 
@@ -662,6 +845,7 @@ Return valid JSON:
 
   return {
     mode: "studio-engine",
+    aiError: outcome.error,
     visualPrompt,
     shotType,
     cameraMovement,

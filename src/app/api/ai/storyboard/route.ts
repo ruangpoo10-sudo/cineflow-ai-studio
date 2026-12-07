@@ -7,23 +7,28 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as Partial<AIStoryboardRequest>;
     if (!body.action && !body.slugline && !body.sceneTitle) {
       return NextResponse.json(
-        { error: "Scene context is required." },
+        { error: "กรุณาระบุข้อมูลฉากก่อนให้ AI ช่วยแนะนำ" },
         { status: 400 }
       );
     }
 
-    const result = await enhanceSceneWithAI({
-      sceneTitle: body.sceneTitle || "Untitled Scene",
-      slugline: body.slugline || "INT. STUDIO - NIGHT",
-      action: body.action || "Character enters the frame.",
-      visualStyle: body.visualStyle || "Neo-Noir Tungsten",
-      language: body.language === "en" ? "en" : "th",
-    });
+    const headerGeminiKey = request.headers.get("x-gemini-key")?.trim() || undefined;
+
+    const result = await enhanceSceneWithAI(
+      {
+        sceneTitle: body.sceneTitle || "Untitled Scene",
+        slugline: body.slugline || "INT. STUDIO - NIGHT",
+        action: body.action || "Character enters the frame.",
+        visualStyle: body.visualStyle || "Neo-Noir Tungsten",
+        language: body.language === "en" ? "en" : "th",
+      },
+      headerGeminiKey
+    );
 
     return NextResponse.json(result);
   } catch {
     return NextResponse.json(
-      { error: "Failed to enhance scene cinematography." },
+      { error: "ไม่สามารถวิเคราะห์มุมกล้องได้" },
       { status: 500 }
     );
   }

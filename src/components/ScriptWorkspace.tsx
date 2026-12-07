@@ -18,6 +18,7 @@ import { GENRE_OPTIONS, VISUAL_STYLE_LABELS } from "@/lib/thaiLabels";
 
 interface ScriptWorkspaceProps {
   project: Project;
+  geminiKey?: string;
   onUpdateScript: (scriptContent: string) => void;
   onSyncScenesFromScript: (scenes: Scene[]) => void;
   onApplyGeneratedScript: (payload: {
@@ -26,6 +27,8 @@ interface ScriptWorkspaceProps {
     scriptContent: string;
     scenes: Scene[];
     mode: "gemini" | "studio-engine";
+    model?: string;
+    aiError?: string;
     autoGenerateImages: boolean;
   }) => void;
 }
@@ -61,6 +64,7 @@ const STYLE_OPTIONS: VisualStyle[] = [
 
 export function ScriptWorkspace({
   project,
+  geminiKey,
   onUpdateScript,
   onSyncScenesFromScript,
   onApplyGeneratedScript,
@@ -100,9 +104,12 @@ export function ScriptWorkspace({
     setErrorMsg(null);
     setIsGenerating(true);
     try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (geminiKey?.trim()) headers["x-gemini-key"] = geminiKey.trim();
+
       const res = await fetch("/api/ai/script", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           premise: premise.trim(),
           genre,
@@ -130,6 +137,8 @@ export function ScriptWorkspace({
         scriptContent: data.scriptContent,
         scenes: generatedScenes,
         mode: data.mode,
+        model: data.model,
+        aiError: data.aiError,
         autoGenerateImages,
       });
     } catch {

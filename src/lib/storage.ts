@@ -3,6 +3,30 @@ import { Project } from "./types";
 
 const STORAGE_KEY = "cineflow_ai_studio_projects_v1";
 const HF_TOKEN_KEY = "cineflow_ai_studio_hf_token_v1";
+const GEMINI_KEY_STORAGE = "cineflow_ai_studio_gemini_key_v1";
+
+export function loadGeminiKey(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(GEMINI_KEY_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveGeminiKey(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const clean = key.trim();
+    if (clean) {
+      window.localStorage.setItem(GEMINI_KEY_STORAGE, clean);
+    } else {
+      window.localStorage.removeItem(GEMINI_KEY_STORAGE);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export function loadHfToken(): string {
   if (typeof window === "undefined") return "";

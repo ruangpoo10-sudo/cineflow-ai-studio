@@ -2,28 +2,35 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateAIScript } from "@/lib/aiEngine";
 import { AIScriptRequest } from "@/lib/types";
 
+export const maxDuration = 45;
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as Partial<AIScriptRequest>;
     if (!body.premise || !body.premise.trim()) {
       return NextResponse.json(
-        { error: "Please provide a story premise or concept." },
+        { error: "กรุณาระบุไอเดียหรือพล็อตเรื่องก่อนสร้างบท" },
         { status: 400 }
       );
     }
 
-    const result = await generateAIScript({
-      premise: body.premise.trim(),
-      genre: body.genre?.trim() || "Neo-Noir Drama",
-      visualStyle: body.visualStyle || "Neo-Noir Tungsten",
-      sceneCount: Number(body.sceneCount) || 4,
-      language: body.language === "en" ? "en" : "th",
-    });
+    const headerGeminiKey = request.headers.get("x-gemini-key")?.trim() || undefined;
+
+    const result = await generateAIScript(
+      {
+        premise: body.premise.trim(),
+        genre: body.genre?.trim() || "Neo-Noir Drama",
+        visualStyle: body.visualStyle || "Neo-Noir Tungsten",
+        sceneCount: Number(body.sceneCount) || 4,
+        language: body.language === "en" ? "en" : "th",
+      },
+      headerGeminiKey
+    );
 
     return NextResponse.json(result);
   } catch {
     return NextResponse.json(
-      { error: "Failed to generate script. Please try again." },
+      { error: "ไม่สามารถสร้างสคริปต์ได้ กรุณาลองใหม่อีกครั้ง" },
       { status: 500 }
     );
   }
