@@ -3,49 +3,199 @@ import {
   AIScriptResponse,
   AIStoryboardRequest,
   AIStoryboardResponse,
+  AspectRatio,
   CameraMovement,
   LensFocal,
   Scene,
   ShotType,
+  VisualStyle,
 } from "./types";
 import { scenesToScreenplay } from "./cinemaUtils";
 
-const GEMINI_ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+
+const TEXT_MODEL_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-2.5-flash",
+];
+
+const IMAGE_MODEL_CHAIN = [
+  "gemini-nano-banana-2.1",
+  "gemini-3.1-flash-lite-image",
+  "gemini-3.1-flash-image",
+  "gemini-2.5-flash-image",
+];
 
 async function callGeminiJson<T>(prompt: string): Promise<T | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
-  try {
-    const response = await fetch(GEMINI_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.75,
-          responseMimeType: "application/json",
+  for (const model of TEXT_MODEL_CHAIN) {
+    try {
+      const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
         },
-      }),
-    });
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.75,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
 
-    if (!response.ok) return null;
-    const data = await response.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) return null;
-    return JSON.parse(rawText) as T;
-  } catch {
-    return null;
+      if (!response.ok) continue;
+      const data = await response.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
+
+      const cleaned = rawText
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      return JSON.parse(cleaned) as T;
+    } catch {
+      continue;
+    }
   }
+
+  return null;
+}
+
+export interface AIImageRequest {
+  prompt: string;
+  sceneTitle?: string;
+  slugline?: string;
+  visualStyle: VisualStyle;
+  aspectRatio: AspectRatio;
+}
+
+export interface AIImageResponse {
+  mode: "gemini" | "fallback";
+  imageUrl?: string;
+  model?: string;
+  error?: string;
+}
+
+function mapGeminiAspectRatio(ratio: AspectRatio): string {
+  switch (ratio) {
+    case "2.39:1":
+      return "21:9";
+    case "16:9":
+      return "16:9";
+    case "9:16":
+      return "9:16";
+    case "1:1":
+      return "1:1";
+  }
+}
+
+export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AIImageResponse> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return {
+      mode: "fallback",
+      error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในระบบ จึงยังไม่สามารถสร้างภาพ AI ได้",
+    };
+  }
+
+  const fullPrompt = [
+    "Create a single high-resolution cinematic film storyboard still frame with no text, no watermarks, no borders, and no speech bubbles.",
+    `Visual style: ${req.visualStyle}.`,
+    req.slugline ? `Setting: ${req.slugline}.` : "",
+    req.sceneTitle ? `Scene focus: ${req.sceneTitle}.` : "",
+    `Detailed visual direction: ${req.prompt}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const geminiRatio = mapGeminiAspectRatio(req.aspectRatio);
+  let lastStatus = 0;
+  let lastErrorText = "";
+
+  for (const model of IMAGE_MODEL_CHAIN) {
+    // Try with explicit imageConfig first, then without if rejected with 400
+    const payloadVariants = [
+      {
+        contents: [{ parts: [{ text: fullPrompt }] }],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+          imageConfig: { aspectRatio: geminiRatio },
+        },
+      },
+      {
+        contents: [{ parts: [{ text: fullPrompt }] }],
+        generationConfig: {
+          responseModalities: ["IMAGE", "TEXT"],
+        },
+      },
+    ];
+
+    for (const payload of payloadVariants) {
+      try {
+        const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+          lastStatus = response.status;
+          lastErrorText = (await response.text()).slice(0, 220);
+          // Only retry second payload variant on 400 (bad config shape)
+          if (response.status === 400) continue;
+          break;
+        }
+
+        const data = await response.json();
+        const parts = data?.candidates?.[0]?.content?.parts as
+          | Array<{ inlineData?: { mimeType?: string; data?: string } }>
+          | undefined;
+
+        const imgPart = parts?.find((p) => p.inlineData?.data);
+        if (imgPart?.inlineData?.data) {
+          const mime = imgPart.inlineData.mimeType || "image/png";
+          return {
+            mode: "gemini",
+            model,
+            imageUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+          };
+        }
+      } catch (err) {
+        lastErrorText = err instanceof Error ? err.message : "Network error";
+      }
+    }
+  }
+
+  const friendlyError =
+    lastStatus === 429
+      ? "โควตาการสร้างภาพ AI เต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่อีกครั้ง"
+      : lastStatus === 401 || lastStatus === 403
+        ? "API Key ไม่มีสิทธิ์ใช้งานโมเดลสร้างภาพหรือยังไม่ได้เปิดสิทธิ์ใน Google AI Studio"
+        : `ไม่สามารถสร้างภาพ AI ได้ในขณะนี้ (${lastStatus || "timeout"})${
+            lastErrorText ? "" : ""
+          }`;
+
+  return {
+    mode: "fallback",
+    error: friendlyError,
+  };
 }
 
 export async function generateAIScript(req: AIScriptRequest): Promise<AIScriptResponse> {
   const safeCount = Math.max(2, Math.min(8, Number(req.sceneCount) || 4));
-  const langLabel = req.language === "th" ? "Thai (with standard English sluglines like INT./EXT.)" : "English";
+  const langLabel =
+    req.language === "th"
+      ? "Thai (with standard English sluglines like INT./EXT. and English visualPrompt for image AI)"
+      : "English";
 
   const prompt = `You are a veteran film director and screenwriter in CineFlow AI Studio.
 Create a ${safeCount}-scene film treatment and storyboard breakdown for the premise: "${req.premise}".
@@ -84,11 +234,11 @@ Return valid JSON matching this exact shape:
       status: "draft" as const,
       paletteSeed: (["amber", "slate", "crimson", "emerald", "monochrome"].includes(sc.paletteSeed)
         ? sc.paletteSeed
-        : (["amber", "slate", "crimson", "emerald", "monochrome"][idx % 5])) as Scene["paletteSeed"],
+        : ["amber", "slate", "crimson", "emerald", "monochrome"][idx % 5]) as Scene["paletteSeed"],
     }));
 
     const scriptContent = scenesToScreenplay({
-      title: geminiResult.title || "Untitled CineFlow Project",
+      title: geminiResult.title || "โปรเจกต์ใหม่",
       logline: geminiResult.logline || req.premise,
       scenes: normalizedScenes.map((s, idx) => ({ ...s, id: `tmp-${idx}` })),
     });
@@ -102,12 +252,15 @@ Return valid JSON matching this exact shape:
     };
   }
 
-  // Deterministic cinematic fallback engine when GEMINI_API_KEY is not configured
   return buildStudioEngineScript(req, safeCount);
 }
 
 function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptResponse {
-  const premise = req.premise.trim() || (req.language === "th" ? "นักเดินทางในคืนฝนตกกลางมหานคร" : "A lone traveler searching for a lost memory at midnight");
+  const premise =
+    req.premise.trim() ||
+    (req.language === "th"
+      ? "นักเดินทางในคืนฝนตกกลางมหานคร"
+      : "A lone traveler searching for a lost memory at midnight");
   const isThai = req.language === "th";
 
   const shortWords = premise.split(/\s+/).slice(0, 4).join(" ");
@@ -136,14 +289,16 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       shot: "Establishing",
       move: "Slow Dolly In",
       lens: "24mm",
-      lighting: "Warm tungsten highlights against deep twilight shadows",
+      lighting: "แสงไฟสีอำพันอบอุ่นตัดเงายามพลบค่ำ",
       palette: "amber",
       duration: 6,
-      actionTh: (p) => `ภาพมุมกว้างเผยบรรยากาศหลักของเรื่อง "${p}" แสงไฟสีอำพันสะท้อนผ่านม่านหมอกยามค่ำ กล้องค่อยๆ เคลื่อนเข้าหาจุดศูนย์กลางของเรื่องราว`,
-      actionEn: (p) => `Wide atmospheric establishing frame introducing "${p}". Golden practical lights glimmer through evening haze as the camera slowly pushes toward the central figure.`,
-      dialogueTh: `NARRATOR (V.O.)\nทุกเรื่องราวเริ่มต้นในวินาทีที่เราตัดสินใจหันหลังกลับไปมอง`,
+      actionTh: (p) =>
+        `ภาพมุมกว้างเผยบรรยากาศหลักของเรื่อง "${p}" แสงไฟสีอำพันสะท้อนผ่านม่านหมอกยามค่ำ กล้องค่อยๆ เคลื่อนเข้าหาจุดศูนย์กลางของเรื่องราว`,
+      actionEn: (p) =>
+        `Wide atmospheric establishing frame introducing "${p}". Golden practical lights glimmer through evening haze as the camera slowly pushes toward the central figure.`,
+      dialogueTh: `ผู้บรรยาย\nทุกเรื่องราวเริ่มต้นในวินาทีที่เราตัดสินใจหันหลังกลับไปมอง`,
       dialogueEn: `NARRATOR (V.O.)\nEvery turning point begins in the quiet second before anyone notices.`,
-      sound: "Low ambient wind, distant urban hum, warm analog synth swell",
+      sound: "เสียงลมยามค่ำ เสียงเมืองไกลๆ และซินธ์อุ่นๆ เบาๆ",
     },
     {
       slug: "INT. WORKSPACE / CORRIDOR - NIGHT",
@@ -152,14 +307,16 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       shot: "Medium Close-Up",
       move: "Static",
       lens: "50mm",
-      lighting: "Soft directional key light with crisp rim separation",
+      lighting: "แสงหลักด้านข้างนุ่มนวลพร้อมแสงริมไลต์คมชัด",
       palette: "slate",
       duration: 7,
-      actionTh: (p) => `ตัวละครเอกหยุดมองวัตถุสำคัญที่เชื่อมโยงกับ "${p}" แววตาเต็มไปด้วยความลังเลและความมุ่งมั่น แสงเงาพาดผ่านใบหน้าอย่างมีมิติ`,
-      actionEn: (p) => `Our protagonist studies a tactile clue tied to "${p}". Subtle reflections dance across their face as stillness builds tension in the frame.`,
-      dialogueTh: `PROTAGONIST\nถ้าไม่ลงมือคืนนี้ เราอาจไม่มีโอกาสครั้งที่สอง`,
+      actionTh: (p) =>
+        `ตัวละครเอกหยุดมองวัตถุสำคัญที่เชื่อมโยงกับ "${p}" แววตาเต็มไปด้วยความลังเลและความมุ่งมั่น แสงเงาพาดผ่านใบหน้าอย่างมีมิติ`,
+      actionEn: (p) =>
+        `Our protagonist studies a tactile clue tied to "${p}". Subtle reflections dance across their face as stillness builds tension in the frame.`,
+      dialogueTh: `ตัวเอก\nถ้าไม่ลงมือคืนนี้ เราอาจไม่มีโอกาสครั้งที่สอง`,
       dialogueEn: `PROTAGONIST\nIf we miss this window tonight, we lose the only proof left.`,
-      sound: "Quiet clock tick, fabric rustle, restrained cello note",
+      sound: "เสียงนาฬิกาเดินเบาๆ และเชลโล่โน้ตต่ำ",
     },
     {
       slug: "EXT. TRANSIT PASSAGE - NIGHT",
@@ -168,14 +325,16 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       shot: "Medium",
       move: "Tracking Shot",
       lens: "35mm",
-      lighting: "Rhythmic passing streetlamp flares & wet specular reflections",
+      lighting: "แสงไฟถนนพาดผ่านเป็นจังหวะและเงาสะท้อนบนพื้นเปียก",
       palette: "crimson",
       duration: 6,
-      actionTh: (p) => `กล้องติดตามการเคลื่อนไหวอย่างกระชับท่ามกลางจังหวะที่เร่งเร้า เรื่องราวของ "${p}" เริ่มคลี่คลายสู่ความท้าทายสำคัญ`,
-      actionEn: (p) => `Fluid lateral tracking shot following urgent motion through flickering lights. The stakes behind "${p}" accelerate with every footstep.`,
+      actionTh: (p) =>
+        `กล้องติดตามการเคลื่อนไหวอย่างกระชับท่ามกลางจังหวะที่เร่งเร้า เรื่องราวของ "${p}" เริ่มคลี่คลายสู่ความท้าทายสำคัญ`,
+      actionEn: (p) =>
+        `Fluid lateral tracking shot following urgent motion through flickering lights. The stakes behind "${p}" accelerate with every footstep.`,
       dialogueTh: "",
       dialogueEn: "",
-      sound: "Echoing footsteps, rhythmic percussion pulse, passing traffic whoosh",
+      sound: "เสียงฝีเท้า จังหวะกลองเบาๆ และเสียงรถวิ่งผ่าน",
     },
     {
       slug: "INT. HEART OF THE SCENE - NIGHT",
@@ -184,14 +343,16 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       shot: "Close-Up",
       move: "Slow Dolly In",
       lens: "85mm",
-      lighting: "Sculpted single-source key light with deep cinema contrast",
+      lighting: "แสงส่องเน้นจุดเดียวตัดฉากหลังมืดแบบภาพยนตร์",
       palette: "amber",
       duration: 8,
-      actionTh: (p) => `กล้องค่อยๆ ดอลลี่เข้าใกล้สีหน้าและรายละเอียดสำคัญที่เปลี่ยนความหมายทั้งหมดของ "${p}" ความเงียบชั่วครู่ทำให้ทุกเฟรมทรงพลัง`,
-      actionEn: (p) => `Intimate dolly-in isolating the exact revelation at the core of "${p}". Shallow depth of field melts the background into glowing bokeh.`,
-      dialogueTh: `PROTAGONIST\nทั้งหมดที่ผ่านมา... คำตอบอยู่ตรงหน้าเรามาตลอด`,
+      actionTh: (p) =>
+        `กล้องค่อยๆ ซูมเข้าใกล้สีหน้าและรายละเอียดสำคัญที่เปลี่ยนความหมายทั้งหมดของ "${p}" ความเงียบชั่วครู่ทำให้ทุกเฟรมทรงพลัง`,
+      actionEn: (p) =>
+        `Intimate dolly-in isolating the exact revelation at the core of "${p}". Shallow depth of field melts the background into glowing bokeh.`,
+      dialogueTh: `ตัวเอก\nทั้งหมดที่ผ่านมา... คำตอบอยู่ตรงหน้าเรามาตลอด`,
       dialogueEn: `PROTAGONIST\nAll this time... the answer was right in front of us.`,
-      sound: "Sudden drop to breath and room tone, followed by soaring strings",
+      sound: "เงียบชั่วขณะ ตามด้วยเสียงเครื่องสายที่ค่อยๆ ดังขึ้น",
     },
     {
       slug: "EXT. OPEN OVERLOOK - DAWN",
@@ -200,14 +361,16 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       shot: "Wide",
       move: "Crane Up",
       lens: "24mm",
-      lighting: "Golden dawn horizon glow with atmospheric mist",
+      lighting: "แสงสีทองยามรุ่งสางพร้อมหมอกบางๆ",
       palette: "emerald",
       duration: 7,
-      actionTh: (p) => `กล้องเครนยกตัวขึ้นอย่างนุ่มนวล เผยภาพรวมอันกว้างไกลหลังเหตุการณ์ "${p}" ทิ้งความรู้สึกอิ่มเอมและภาพจำที่งดงามก่อนเฟดดำ`,
-      actionEn: (p) => `The camera cranes gently upward as morning light breaks over the aftermath of "${p}", holding a serene lingering composition before cutting to black.`,
-      dialogueTh: `NARRATOR (V.O.)\nและนี่คือจุดเริ่มต้นบทใหม่ที่กำลังจะฉายต่อไป`,
+      actionTh: (p) =>
+        `กล้องเครนยกตัวขึ้นอย่างนุ่มนวล เผยภาพรวมอันกว้างไกลหลังเหตุการณ์ "${p}" ทิ้งความรู้สึกอิ่มเอมและภาพจำที่งดงามก่อนจบเรื่อง`,
+      actionEn: (p) =>
+        `The camera cranes gently upward as morning light breaks over the aftermath of "${p}", holding a serene lingering composition before cutting to black.`,
+      dialogueTh: `ผู้บรรยาย\nและนี่คือจุดเริ่มต้นบทใหม่ที่กำลังจะฉายต่อไป`,
       dialogueEn: `NARRATOR (V.O.)\nAnd just like that, the next reel begins.`,
-      sound: "Warm resonant piano chord decaying into morning ambience",
+      sound: "คอร์ดเปียโนอุ่นๆ ค่อยๆ จางหายไปกับเสียงยามเช้า",
     },
   ];
 
@@ -220,7 +383,7 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       action: isThai ? tpl.actionTh(premise) : tpl.actionEn(premise),
       dialogue: isThai ? tpl.dialogueTh : tpl.dialogueEn,
       soundCue: tpl.sound,
-      visualPrompt: `${tpl.shot} shot, ${req.visualStyle} aesthetic, ${tpl.slug.toLowerCase()}, inspired by "${premise}", ${tpl.lens} anamorphic lens, ${tpl.lighting}, cinematic film grain`,
+      visualPrompt: `${tpl.shot} shot, ${req.visualStyle} aesthetic, ${tpl.slug.toLowerCase()}, inspired by "${premise}", ${tpl.lens} anamorphic lens, atmospheric cinematic lighting, 35mm film grain`,
       shotType: tpl.shot,
       cameraMovement: tpl.move,
       lens: tpl.lens,
@@ -232,7 +395,7 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
   });
 
   const logline = isThai
-    ? `เรื่องราวแนว ${req.genre} ในสไตล์ภาพ ${req.visualStyle} ที่ถ่ายทอด "${premise}" ผ่าน ${count} ฉากสำคัญ`
+    ? `เรื่องราวแนว ${req.genre} ที่ถ่ายทอด "${premise}" ผ่าน ${count} ฉากสำคัญ`
     : `A ${req.genre} visual narrative in ${req.visualStyle} style exploring "${premise}" across ${count} cinematic beats.`;
 
   const scriptContent = scenesToScreenplay({
@@ -265,8 +428,8 @@ Return valid JSON:
   "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",
   "cameraMovement": "Static | Slow Dolly In | Dolly Out | Tracking Shot | Pan Left | Pan Right | Crane Up | Handheld",
   "lens": "18mm | 24mm | 35mm | 50mm | 85mm | 135mm",
-  "lighting": "Specific lighting setup",
-  "soundCue": "Specific foley/ambient/music note",
+  "lighting": "Specific lighting setup in ${req.language === "th" ? "Thai" : "English"}",
+  "soundCue": "Specific foley/ambient/music note in ${req.language === "th" ? "Thai" : "English"}",
   "directorNotes": "Concise directing tip in ${req.language === "th" ? "Thai" : "English"}"
 }`;
 
@@ -278,20 +441,33 @@ Return valid JSON:
     };
   }
 
-  // Intelligent cinematography rules fallback
   const text = `${req.slugline} ${req.action}`.toLowerCase();
   const isNight = text.includes("night") || text.includes("กลางคืน") || text.includes("dusk");
-  const isExterior = text.startsWith("ext") || text.includes("alley") || text.includes("rooftop") || text.includes("street");
-  const isIntimate = /\b(close[\s-]?up|eyes?|hands?|tears?|whisper|macro|loupe)\b/i.test(text) || text.includes("สายตา") || text.includes("มือ") || text.includes("ใบหน้า");
+  const isExterior =
+    text.startsWith("ext") ||
+    text.includes("alley") ||
+    text.includes("rooftop") ||
+    text.includes("street") ||
+    text.includes("ถนน") ||
+    text.includes("ดาดฟ้า");
+  const isIntimate =
+    /\b(close[\s-]?up|eyes?|hands?|tears?|whisper|macro|loupe)\b/i.test(text) ||
+    text.includes("สายตา") ||
+    text.includes("มือ") ||
+    text.includes("ใบหน้า");
 
   const shotType: ShotType = isIntimate ? "Close-Up" : isExterior ? "Wide" : "Medium Close-Up";
   const lens: LensFocal = isIntimate ? "85mm" : isExterior ? "24mm" : "50mm";
-  const cameraMovement: CameraMovement = isIntimate ? "Slow Dolly In" : isExterior ? "Tracking Shot" : "Static";
+  const cameraMovement: CameraMovement = isIntimate
+    ? "Slow Dolly In"
+    : isExterior
+      ? "Tracking Shot"
+      : "Static";
   const lighting = isNight
-    ? "Motivated tungsten practicals with cool slate shadow fill and wet specular highlights"
-    : "Soft directional window key light with gentle atmospheric bounce";
+    ? "แสงไฟสีส้มอุ่นตัดเงาเข้ม พร้อมเงาสะท้อนบนพื้นผิว"
+    : "แสงธรรมชาตินุ่มนวลจากด้านข้างพร้อมมิติเงาละมุน";
 
-  const visualPrompt = `${shotType} shot, ${req.visualStyle}, ${req.slugline.toLowerCase()}, ${req.action.slice(0, 140)}, ${lens} cinema prime lens, ${lighting}, authentic 35mm film grain, rich tonal depth`;
+  const visualPrompt = `${shotType} shot, ${req.visualStyle}, ${req.slugline.toLowerCase()}, ${req.action.slice(0, 140)}, ${lens} cinema prime lens, moody atmospheric lighting, authentic 35mm film grain, rich tonal depth`;
 
   return {
     mode: "studio-engine",
@@ -301,11 +477,11 @@ Return valid JSON:
     lens,
     lighting,
     soundCue: isNight
-      ? "Layered nocturnal room tone, subtle low-end atmospheric pad, crisp foley"
-      : "Naturalistic stereo ambience, tactile foreground foley, minimal score",
+      ? "เสียงบรรยากาศยามค่ำคืน ซินธ์โทนต่ำเบาๆ และเสียงโฟลีย์คมชัด"
+      : "เสียงบรรยากาศธรรมชาติ เสียงประกอบฉาก และดนตรีคลอเบาๆ",
     directorNotes:
       req.language === "th"
-        ? `แนะนำใช้เลนส์ ${lens} แบบ ${shotType} คู่กับ ${cameraMovement} เพื่อดึงอารมณ์ของฉากนี้ให้โดดเด่น และคุมแสงแบบ ${isNight ? "Low-key อบอุ่นตัดเงาเข้ม" : "Natural soft key"}`
+        ? `แนะนำใช้เลนส์ ${lens} แบบ ${shotType} คู่กับ ${cameraMovement} เพื่อดึงอารมณ์ของฉากนี้ให้โดดเด่น`
         : `Pair a ${lens} ${shotType} with ${cameraMovement} to maximize emotional clarity and preserve ${req.visualStyle} tonal contrast.`,
   };
 }

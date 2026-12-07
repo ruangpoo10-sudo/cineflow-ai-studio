@@ -3,7 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { Project, Scene, WorkspaceTab } from "@/lib/types";
 import { INITIAL_PROJECTS } from "@/lib/seedData";
-import { downloadTextFile, loadProjects, saveProjects } from "@/lib/storage";
+import {
+  compressImageDataUri,
+  downloadTextFile,
+  loadProjects,
+  saveProjects,
+} from "@/lib/storage";
 import { reindexScenes, scenesToScreenplay } from "@/lib/cinemaUtils";
 import { StudioHeader } from "@/components/StudioHeader";
 import { ProjectSidebar } from "@/components/ProjectSidebar";
@@ -11,6 +16,7 @@ import { StoryboardWorkspace } from "@/components/StoryboardWorkspace";
 import { SceneInspector } from "@/components/SceneInspector";
 import { ScriptWorkspace } from "@/components/ScriptWorkspace";
 import { AnimaticPlayer } from "@/components/AnimaticPlayer";
+import { VideoStudioModal } from "@/components/VideoStudioModal";
 import { NewProjectModal } from "@/components/NewProjectModal";
 
 export default function CineFlowStudioPage() {
@@ -22,11 +28,15 @@ export default function CineFlowStudioPage() {
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("storyboard");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isInspectorMobileOpen, setIsInspectorMobileOpen] = useState(false);
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
+  const [isVideoStudioOpen, setIsVideoStudioOpen] = useState(false);
   const [animaticState, setAnimaticState] = useState<{ open: boolean; startIdx: number }>({
     open: false,
     startIdx: 0,
   });
+  const [generatingImageSceneIds, setGeneratingImageSceneIds] = useState<string[]>([]);
+  const [isBatchGeneratingImages, setIsBatchGeneratingImages] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,7 +64,7 @@ export default function CineFlowStudioPage() {
     setToast(msg);
     setTimeout(() => {
       setToast((current) => (current === msg ? null : current));
-    }, 3200);
+    }, 3800);
   };
 
   const activeProject =
@@ -86,7 +96,7 @@ export default function CineFlowStudioPage() {
     setActiveProjectId(project.id);
     setSelectedSceneId(project.scenes[0]?.id ?? null);
     setActiveTab("storyboard");
-    notify(`สร้างโปรเจกต์ "${project.title}" เรียบร้อย`);
+    notify(`สร้างโปรเจกต์ "${project.title}" เรียบร้อยแล้ว`);
   };
 
   const handleDuplicateProject = (id: string) => {
@@ -96,7 +106,7 @@ export default function CineFlowStudioPage() {
     const copy: Project = {
       ...source,
       id: `proj-copy-${Date.now()}`,
-      title: `${source.title} (Copy)`,
+      title: `${source.title} (สำเนา)`,
       scenes: source.scenes.map((s, idx) => ({
         ...s,
         id: `sc-copy-${Date.now()}-${idx}`,
@@ -118,7 +128,7 @@ export default function CineFlowStudioPage() {
       setActiveProjectId(remaining[0].id);
       setSelectedSceneId(remaining[0].scenes[0]?.id ?? null);
     }
-    notify("ลบโปรเจกต์แล้ว");
+    notify("ลบโปรเจกต์เรียบร้อยแล้ว");
   };
 
   const handleAddScene = () => {
@@ -127,16 +137,16 @@ export default function CineFlowStudioPage() {
     const newScene: Scene = {
       id: `sc-${Date.now()}`,
       sceneNumber: nextNum,
-      slugline: `INT. NEW LOCATION - NIGHT`,
+      slugline: `INT. LOCATION - NIGHT`,
       title: `ฉากที่ ${nextNum}`,
-      action: "อธิบายเหตุการณ์และการเคลื่อนไหวในเฟรมนี้...",
+      action: "อธิบายเหตุการณ์และการเคลื่อนไหวในฉากนี้...",
       dialogue: "",
-      soundCue: "Ambient room tone",
-      visualPrompt: `Medium shot, ${activeProject.visualStyle}, atmospheric cinema lighting, 35mm lens`,
+      soundCue: "เสียงบรรยากาศเบาๆ",
+      visualPrompt: `Medium cinematic shot, ${activeProject.visualStyle}, atmospheric lighting, 35mm film grain`,
       shotType: "Medium",
       cameraMovement: "Slow Dolly In",
       lens: "35mm",
-      lighting: "Motivated tungsten rim light",
+      lighting: "แสงสีอบอุ่นนุ่มนวล",
       durationSec: 6,
       paletteSeed: palettes[(nextNum - 1) % palettes.length],
       status: "draft",
@@ -151,7 +161,7 @@ export default function CineFlowStudioPage() {
       };
     });
     setSelectedSceneId(newScene.id);
-    notify(`เพิ่มฉาก SC.${String(nextNum).padStart(2, "0")} แล้ว`);
+    notify(`เพิ่มฉากที่ ${nextNum} แล้ว`);
   };
 
   const handleUpdateScene = (sceneId: string, patch: Partial<Scene>) => {
@@ -166,6 +176,70 @@ export default function CineFlowStudioPage() {
     });
   };
 
+  const handleGenerateSceneImage = async (sceneId: string): Promise<boolean> => {
+    const targetScene = activeProject.scenes.find((s) => s.id === sceneId);
+    if (!targetScene) return false;
+
+    setGeneratingImageSceneIds((prev) =>
+      prev.includes(sceneId) ? prev : [...prev, sceneId]
+    );
+
+    try {
+      const prompt =
+        targetScene.visualPrompt.trim() ||
+        `${targetScene.shotType} shot, ${targetScene.title}, ${targetScene.action}`;
+
+      const res = await fetch("/api/ai/image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          sceneTitle: targetScene.title,
+          slugline: targetScene.slugline,
+          visualStyle: activeProject.visualStyle,
+          aspectRatio: activeProject.aspectRatio,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.imageUrl) {
+        const optimizedUrl = await compressImageDataUri(data.imageUrl);
+        handleUpdateScene(sceneId, { imageUrl: optimizedUrl });
+        notify(`สร้างภาพ AI ฉากที่ ${targetScene.sceneNumber} สำเร็จ!`);
+        return true;
+      }
+
+      notify(data.error || "ไม่สามารถสร้างภาพ AI ได้ กรุณาลองใหม่อีกครั้ง");
+      return false;
+    } catch {
+      notify("เกิดข้อผิดพลาดระหว่างเชื่อมต่อระบบสร้างภาพ AI");
+      return false;
+    } finally {
+      setGeneratingImageSceneIds((prev) => prev.filter((id) => id !== sceneId));
+    }
+  };
+
+  const handleGenerateAllMissingImages = async () => {
+    const missing = activeProject.scenes.filter((s) => !s.imageUrl);
+    const targets = missing.length > 0 ? missing : activeProject.scenes;
+    if (targets.length === 0) return;
+
+    setIsBatchGeneratingImages(true);
+    let successCount = 0;
+
+    try {
+      for (const sc of targets) {
+        const ok = await handleGenerateSceneImage(sc.id);
+        if (ok) successCount++;
+      }
+      if (successCount > 0) {
+        notify(`สร้างภาพ AI เสร็จแล้ว ${successCount}/${targets.length} ฉาก`);
+      }
+    } finally {
+      setIsBatchGeneratingImages(false);
+    }
+  };
+
   const handleDuplicateScene = (sceneId: string) => {
     const idx = activeProject.scenes.findIndex((s) => s.id === sceneId);
     if (idx === -1) return;
@@ -173,7 +247,7 @@ export default function CineFlowStudioPage() {
     const cloned: Scene = {
       ...original,
       id: `sc-dup-${Date.now()}`,
-      title: `${original.title} (B)`,
+      title: `${original.title} (สำเนา)`,
       status: "draft",
     };
     updateActiveProject((proj) => {
@@ -194,7 +268,7 @@ export default function CineFlowStudioPage() {
       const nextFallback = activeProject.scenes.find((s) => s.id !== sceneId);
       setSelectedSceneId(nextFallback?.id ?? null);
     }
-    notify("ลบฉากออกจากสตอรี่บอร์ดแล้ว");
+    notify("ลบฉากออกแล้ว");
   };
 
   const handleMoveScene = (sceneId: string, direction: "left" | "right") => {
@@ -213,8 +287,8 @@ export default function CineFlowStudioPage() {
   const handleExportScreenplay = () => {
     const content = activeProject.scriptContent || scenesToScreenplay(activeProject);
     const slug = activeProject.title.toLowerCase().replace(/[^a-z0-9ก-๙]+/gi, "-");
-    downloadTextFile(`${slug || "cineflow"}-screenplay.md`, content, "text/markdown;charset=utf-8");
-    notify("ดาวน์โหลดไฟล์ Screenplay (.md) แล้ว");
+    downloadTextFile(`${slug || "cineflow"}-script.md`, content, "text/markdown;charset=utf-8");
+    notify("ดาวน์โหลดไฟล์บท (.md) เรียบร้อยแล้ว");
   };
 
   const handleExportJson = () => {
@@ -224,7 +298,7 @@ export default function CineFlowStudioPage() {
       JSON.stringify(activeProject, null, 2),
       "application/json;charset=utf-8"
     );
-    notify("ดาวน์โหลดไฟล์ Project (.json) แล้ว");
+    notify("ดาวน์โหลดไฟล์สำรองโปรเจกต์ (.json) แล้ว");
   };
 
   return (
@@ -233,6 +307,7 @@ export default function CineFlowStudioPage() {
         project={activeProject}
         activeTab={activeTab}
         onTabChange={setActiveTab}
+        onOpenVideoStudio={() => setIsVideoStudioOpen(true)}
         onPlayAnimatic={() => setAnimaticState({ open: true, startIdx: 0 })}
         onExportScreenplay={handleExportScreenplay}
         onExportJson={handleExportJson}
@@ -265,7 +340,14 @@ export default function CineFlowStudioPage() {
             <StoryboardWorkspace
               project={activeProject}
               selectedSceneId={selectedScene?.id ?? null}
-              onSelectScene={setSelectedSceneId}
+              generatingImageSceneIds={generatingImageSceneIds}
+              isBatchGeneratingImages={isBatchGeneratingImages}
+              onSelectScene={(id, openMobile) => {
+                setSelectedSceneId(id);
+                if (openMobile) setIsInspectorMobileOpen(true);
+              }}
+              onGenerateSceneImage={handleGenerateSceneImage}
+              onGenerateAllMissingImages={handleGenerateAllMissingImages}
               onAddScene={handleAddScene}
               onDuplicateScene={handleDuplicateScene}
               onDeleteScene={handleDeleteScene}
@@ -279,6 +361,12 @@ export default function CineFlowStudioPage() {
             <SceneInspector
               scene={selectedScene}
               visualStyle={activeProject.visualStyle}
+              isGeneratingImage={
+                selectedScene ? generatingImageSceneIds.includes(selectedScene.id) : false
+              }
+              isOpenMobile={isInspectorMobileOpen}
+              onCloseMobile={() => setIsInspectorMobileOpen(false)}
+              onGenerateImage={handleGenerateSceneImage}
               onUpdateScene={handleUpdateScene}
               onNotify={notify}
             />
@@ -294,7 +382,7 @@ export default function CineFlowStudioPage() {
               updateActiveProject((proj) => ({ ...proj, scenes: next }));
               setSelectedSceneId(next[0]?.id ?? null);
               setActiveTab("storyboard");
-              notify(`อัปเดต ${next.length} ฉากไปยัง Storyboard เรียบร้อย`);
+              notify(`อัปเดต ${next.length} ฉากไปยังหน้าสตอรี่บอร์ดแล้ว`);
             }}
             onApplyGeneratedScript={({ title, logline, scriptContent, scenes, mode }) => {
               const next = reindexScenes(scenes);
@@ -306,10 +394,11 @@ export default function CineFlowStudioPage() {
                 scenes: next,
               }));
               setSelectedSceneId(next[0]?.id ?? null);
+              setActiveTab("storyboard");
               notify(
-                `สร้างสคริปต์และ ${next.length} ฉากสำเร็จ (${
+                `สร้างบทและ ${next.length} ฉากสำเร็จ (${
                   mode === "gemini" ? "Gemini AI" : "Studio Engine"
-                })`
+                }) — กดสร้างภาพ AI ต่อได้เลย!`
               );
             }}
           />
@@ -322,12 +411,26 @@ export default function CineFlowStudioPage() {
         onCreateProject={handleCreateProject}
       />
 
+      {isVideoStudioOpen && (
+        <VideoStudioModal
+          project={activeProject}
+          isOpen={isVideoStudioOpen}
+          initialSceneIndex={Math.max(
+            0,
+            activeProject.scenes.findIndex((s) => s.id === selectedScene?.id)
+          )}
+          onClose={() => setIsVideoStudioOpen(false)}
+          onOpenQuickPreview={() => setAnimaticState({ open: true, startIdx: 0 })}
+        />
+      )}
+
       {animaticState.open && (
         <AnimaticPlayer
           project={activeProject}
           isOpen={animaticState.open}
           initialSceneIndex={animaticState.startIdx}
           onClose={() => setAnimaticState((s) => ({ ...s, open: false }))}
+          onOpenVideoStudio={() => setIsVideoStudioOpen(true)}
         />
       )}
 
@@ -335,7 +438,7 @@ export default function CineFlowStudioPage() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-lg bg-[#1c2028] border border-[#e5a93c]/45 text-xs text-[#f3f2ec] shadow-2xl"
+          className="fixed bottom-5 right-5 left-5 sm:left-auto z-50 px-4 py-2.5 rounded-xl bg-[#1c2028] border border-[#e5a93c]/45 text-xs text-[#f3f2ec] shadow-2xl text-center sm:text-left"
         >
           {toast}
         </div>

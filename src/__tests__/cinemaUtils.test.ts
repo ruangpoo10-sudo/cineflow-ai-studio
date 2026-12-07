@@ -9,7 +9,12 @@ import {
   scenesToScreenplay,
 } from "@/lib/cinemaUtils";
 import { INITIAL_PROJECTS } from "@/lib/seedData";
-import { enhanceSceneWithAI, generateAIScript } from "@/lib/aiEngine";
+import {
+  enhanceSceneWithAI,
+  generateAIScript,
+  generateSceneImageWithAI,
+} from "@/lib/aiEngine";
+import { getVideoDimensions } from "@/lib/videoRenderer";
 
 describe("cinemaUtils", () => {
   it("formats SMPTE timecode accurately across frame rates", () => {
@@ -86,5 +91,30 @@ describe("aiEngine fallback", () => {
     } finally {
       if (prevKey) process.env.GEMINI_API_KEY = prevKey;
     }
+  });
+
+  it("returns friendly Thai error when generating AI image without GEMINI_API_KEY", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const res = await generateSceneImageWithAI({
+        prompt: "Rainy neon street",
+        visualStyle: "Neo-Noir Tungsten",
+        aspectRatio: "16:9",
+      });
+      expect(res.mode).toBe("fallback");
+      expect(res.error).toContain("GEMINI_API_KEY");
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+    }
+  });
+});
+
+describe("videoRenderer", () => {
+  it("computes accurate video canvas dimensions for each aspect ratio and quality", () => {
+    expect(getVideoDimensions("16:9", "720p")).toEqual({ width: 1280, height: 720 });
+    expect(getVideoDimensions("9:16", "1080p")).toEqual({ width: 1080, height: 1920 });
+    expect(getVideoDimensions("2.39:1", "720p")).toEqual({ width: 1280, height: 536 });
+    expect(getVideoDimensions("1:1", "1080p")).toEqual({ width: 1080, height: 1080 });
   });
 });

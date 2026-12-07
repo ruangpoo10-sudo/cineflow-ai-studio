@@ -27,7 +27,45 @@ export function saveProjects(projects: Project[]): void {
   }
 }
 
-export function downloadTextFile(filename: string, content: string, mimeType = "text/plain;charset=utf-8"): void {
+/**
+ * Compresses large generated PNG data URIs into crisp 1280px JPEG data URIs
+ * so multiple AI-generated storyboard frames persist safely inside localStorage.
+ */
+export function compressImageDataUri(dataUri: string, maxWidth = 1280): Promise<string> {
+  if (typeof window === "undefined" || !dataUri.startsWith("data:image/")) {
+    return Promise.resolve(dataUri);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = img.naturalWidth > maxWidth ? maxWidth / img.naturalWidth : 1;
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(dataUri);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.86));
+      } catch {
+        resolve(dataUri);
+      }
+    };
+    img.onerror = () => resolve(dataUri);
+    img.src = dataUri;
+  });
+}
+
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType = "text/plain;charset=utf-8"
+): void {
   if (typeof window === "undefined") return;
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
