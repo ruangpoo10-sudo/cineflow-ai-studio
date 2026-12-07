@@ -15,6 +15,7 @@ import {
   generateSceneImageWithAI,
 } from "@/lib/aiEngine";
 import { getVideoDimensions } from "@/lib/videoRenderer";
+import { extractSpokenLine, pcm16ToWavBuffer } from "@/lib/audioEngine";
 
 describe("cinemaUtils", () => {
   it("formats SMPTE timecode accurately across frame rates", () => {
@@ -116,5 +117,24 @@ describe("videoRenderer", () => {
     expect(getVideoDimensions("9:16", "1080p")).toEqual({ width: 1080, height: 1920 });
     expect(getVideoDimensions("2.39:1", "720p")).toEqual({ width: 1280, height: 536 });
     expect(getVideoDimensions("1:1", "1080p")).toEqual({ width: 1080, height: 1080 });
+  });
+});
+
+describe("audioEngine", () => {
+  it("strips screenplay character headers and stage directions for voiceover", () => {
+    expect(extractSpokenLine("MEI\n(พึมพำกับตัวเอง)\nเฟรมที่ 412 หายไปไหนกันนะ")).toBe(
+      "เฟรมที่ 412 หายไปไหนกันนะ"
+    );
+    expect(extractSpokenLine("ผู้บรรยาย\nทุกเรื่องราวเริ่มต้นคืนนี้")).toBe(
+      "ทุกเรื่องราวเริ่มต้นคืนนี้"
+    );
+  });
+
+  it("wraps raw PCM16 bytes into a valid RIFF WAVE header buffer", () => {
+    const pcm = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]);
+    const wav = pcm16ToWavBuffer(pcm, 24000);
+    expect(wav.byteLength).toBe(44 + 8);
+    const header = String.fromCharCode(...new Uint8Array(wav, 0, 4));
+    expect(header).toBe("RIFF");
   });
 });

@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   Captions,
+  Mic,
+  MicOff,
   Pause,
   Play,
   SkipBack,
   SkipForward,
   Video,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { CameraMovement, Project } from "@/lib/types";
@@ -21,6 +24,11 @@ import {
   getTotalDuration,
 } from "@/lib/cinemaUtils";
 import { CAMERA_MOVE_SHORT, SHOT_TYPE_SHORT } from "@/lib/thaiLabels";
+import {
+  speakLineInBrowser,
+  startLiveSoundtrack,
+  stopBrowserSpeech,
+} from "@/lib/audioEngine";
 
 interface AnimaticPlayerProps {
   project: Project;
@@ -63,7 +71,61 @@ export function AnimaticPlayer({
   const [currentTime, setCurrentTime] = useState(() => startTimes[initialSceneIndex] ?? 0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [showSubtitles, setShowSubtitles] = useState(true);
+  const [musicEnabled, setMusicEnabled] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
 
+  const soundtrackRef = useRef<{ stop: () => void; setMuted: (muted: boolean) => void } | null>(
+    null
+  );
+  const lastSpokenSceneIdRef = useRef<string | null>(null);
+
+  let activeIdx = 0;
+  for (let i = 0; i < startTimes.length; i++) {
+    if (currentTime >= startTimes[i]) activeIdx = i;
+  }
+  const activeScene = project.scenes[activeIdx] ?? project.scenes[0];
+
+  // Manage live Web Audio piano soundtrack while playing
+  useEffect(() => {
+    if (!isOpen) return;
+
+    if (isPlaying && musicEnabled) {
+      if (!soundtrackRef.current) {
+        soundtrackRef.current = startLiveSoundtrack(null, 0.28);
+      } else {
+        soundtrackRef.current.setMuted(false);
+      }
+    } else if (soundtrackRef.current) {
+      soundtrackRef.current.setMuted(true);
+    }
+  }, [isOpen, isPlaying, musicEnabled]);
+
+  // Cleanup audio & speech on unmount/close
+  useEffect(() => {
+    return () => {
+      soundtrackRef.current?.stop();
+      soundtrackRef.current = null;
+      stopBrowserSpeech();
+    };
+  }, []);
+
+  // Speak Thai/English narration automatically when scene changes
+  useEffect(() => {
+    if (!isOpen || !isPlaying || !voiceEnabled || !activeScene) {
+      if (!isPlaying || !voiceEnabled) stopBrowserSpeech();
+      return;
+    }
+
+    if (lastSpokenSceneIdRef.current !== activeScene.id) {
+      lastSpokenSceneIdRef.current = activeScene.id;
+      const lineToSpeak = activeScene.dialogue || activeScene.title;
+      if (lineToSpeak) {
+        speakLineInBrowser(lineToSpeak);
+      }
+    }
+  }, [isOpen, isPlaying, voiceEnabled, activeScene]);
+
+  // Playback timer
   useEffect(() => {
     if (!isOpen || !isPlaying || totalDuration <= 0) return;
 
@@ -101,23 +163,21 @@ export function AnimaticPlayer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen || project.scenes.length === 0) return null;
+  if (!isOpen || project.scenes.length === 0 || !activeScene) return null;
 
-  let activeIdx = 0;
-  for (let i = 0; i < startTimes.length; i++) {
-    if (currentTime >= startTimes[i]) activeIdx = i;
-  }
-  const activeScene = project.scenes[activeIdx] ?? project.scenes[0];
   const frameSrc = activeScene.imageUrl || generateConceptBoardDataUri(activeScene);
   const animName = getCameraAnimationName(activeScene.cameraMovement);
 
   const jumpToScene = (idx: number) => {
     const clamped = Math.max(0, Math.min(project.scenes.length - 1, idx));
+    lastSpokenSceneIdRef.current = null;
+    stopBrowserSpeech();
     setCurrentTime(startTimes[clamped] ?? 0);
   };
 
   const togglePlay = () => {
     if (currentTime >= totalDuration - 0.05) {
+      lastSpokenSceneIdRef.current = null;
       setCurrentTime(0);
       setIsPlaying(true);
     } else {
@@ -125,30 +185,35 @@ export function AnimaticPlayer({
     }
   };
 
+  const toggleMusic = () => {
+    const next = !musicEnabled;
+    setMusicEnabled(next);
+    if (next && !soundtrackRef.current && isPlaying) {
+      soundtrackRef.current = startLiveSoundtrack(null, 0.28);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#07080a]/96 backdrop-blur-md flex flex-col">
+    <div className="fixed inset-0 z-50 bg-[#07080a]/96 backdrop-blur-md flex flex-col h-dvh">
       {/* Top Cinema Bar */}
-      <div className="h-13 px-4 sm:px-5 border-b border-white/8 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="text-xs font-semibold text-[#e5a93c] shrink-0">
-            พรีวิววิดีโอ
-          </span>
+      <div className="h-13 px-4 sm:px-5 border-b border-white/8 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xs font-semibold text-[#e5a93c] shrink-0">พรีวิว</span>
           <span className="text-xs text-[#9fa3ad]">·</span>
           <span className="text-xs font-medium text-[#f3f2ec] truncate">{project.title}</span>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="font-mono text-xs text-[#e5a93c]">
-            {formatTimecode(currentTime, project.fps)}{" "}
-            <span className="text-[#6c707d] hidden sm:inline">
-              / {formatTimecode(totalDuration, project.fps)}
-            </span>
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <span className="font-mono text-[11px] sm:text-xs text-[#e5a93c]">
+            {formatTimecode(currentTime, project.fps)}
           </span>
 
           {onOpenVideoStudio && (
             <button
               type="button"
               onClick={() => {
+                soundtrackRef.current?.stop();
+                stopBrowserSpeech();
                 onClose();
                 onOpenVideoStudio();
               }}
@@ -162,7 +227,11 @@ export function AnimaticPlayer({
           <button
             id="btn-close-animatic"
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              soundtrackRef.current?.stop();
+              stopBrowserSpeech();
+              onClose();
+            }}
             className="p-1.5 rounded-md text-[#9fa3ad] hover:text-white hover:bg-white/10 cursor-pointer"
             aria-label="ปิดหน้าต่างพรีวิว"
           >
@@ -172,9 +241,9 @@ export function AnimaticPlayer({
       </div>
 
       {/* Center Screening Viewport */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-8 overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-8 overflow-hidden">
         <div
-          className="relative w-full max-w-4xl max-h-[62vh] bg-black rounded-xl overflow-hidden border border-white/12 shadow-2xl flex items-center justify-center"
+          className="relative w-full max-w-4xl max-h-[58dvh] bg-black rounded-xl overflow-hidden border border-white/12 shadow-2xl flex items-center justify-center"
           style={{ aspectRatio: getAspectCss(project.aspectRatio) }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -219,22 +288,23 @@ export function AnimaticPlayer({
           )}
         </div>
 
-        {/* Sound Cue Strip */}
-        <div className="mt-3.5 flex items-center gap-2 text-xs text-[#9fa3ad] max-w-4xl w-full justify-between px-1">
+        {/* Audio Status Strip */}
+        <div className="mt-3 flex items-center gap-2 text-xs text-[#9fa3ad] max-w-4xl w-full justify-between px-1">
           <div className="flex items-center gap-2 truncate">
             <Volume2 className="w-3.5 h-3.5 text-[#e5a93c] shrink-0" />
             <span className="truncate text-[11px]">
-              เสียงประกอบ: {activeScene.soundCue || "เสียงบรรยากาศ"}
+              {musicEnabled ? "กำลังเล่นดนตรีประกอบ" : "ปิดเสียงดนตรี"}
+              {voiceEnabled ? " + เสียงพากย์ภาษาไทย" : ""}
             </span>
           </div>
           <span className="font-mono text-[11px] text-[#7c808d] shrink-0">
-            {project.aspectRatio} · {project.fps}fps
+            {project.aspectRatio}
           </span>
         </div>
       </div>
 
-      {/* Bottom Transport & Proportional Scene Timeline */}
-      <div className="border-t border-white/8 bg-[#0e1014] px-4 sm:px-5 py-4 space-y-3">
+      {/* Bottom Transport & Controls */}
+      <div className="border-t border-white/8 bg-[#0e1014] px-4 sm:px-5 pt-3.5 pb-6 sm:pb-4 space-y-3 shrink-0">
         <div className="max-w-4xl mx-auto">
           <div className="flex gap-1 h-8 items-stretch">
             {project.scenes.map((scene, idx) => {
@@ -265,19 +335,47 @@ export function AnimaticPlayer({
                   <span className="relative z-10 text-[10px] text-[#e5e6eb] truncate">
                     ฉาก {scene.sceneNumber}
                   </span>
-                  <span className="relative z-10 text-[10px] font-mono text-[#8e929e] hidden sm:inline">
-                    {scene.durationSec}วิ
-                  </span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Transport Buttons */}
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <div className="text-xs text-[#9fa3ad] truncate max-w-[160px] sm:max-w-[220px]">
-            {activeScene.title}
+        {/* Transport & Audio Toggles */}
+        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleMusic}
+              title={musicEnabled ? "ปิดดนตรี" : "เปิดดนตรี"}
+              className={`h-8 px-2.5 rounded-md border text-xs flex items-center gap-1 cursor-pointer ${
+                musicEnabled
+                  ? "bg-[#e5a93c]/15 border-[#e5a93c]/40 text-[#e5a93c]"
+                  : "bg-white/5 border-white/10 text-[#9fa3ad]"
+              }`}
+            >
+              {musicEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">ดนตรี</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !voiceEnabled;
+                setVoiceEnabled(next);
+                if (!next) stopBrowserSpeech();
+                else lastSpokenSceneIdRef.current = null;
+              }}
+              title={voiceEnabled ? "ปิดเสียงพากย์" : "เปิดเสียงพากย์"}
+              className={`h-8 px-2.5 rounded-md border text-xs flex items-center gap-1 cursor-pointer ${
+                voiceEnabled
+                  ? "bg-[#e5a93c]/15 border-[#e5a93c]/40 text-[#e5a93c]"
+                  : "bg-white/5 border-white/10 text-[#9fa3ad]"
+              }`}
+            >
+              {voiceEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">เสียงพากย์</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
@@ -293,17 +391,17 @@ export function AnimaticPlayer({
               id="btn-animatic-play-pause"
               type="button"
               onClick={togglePlay}
-              className="h-9 px-5 rounded-lg bg-[#e5a93c] hover:bg-[#f2bc57] text-[#0b0c0e] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-4 sm:px-5 rounded-lg bg-[#e5a93c] hover:bg-[#f2bc57] text-[#0b0c0e] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               {isPlaying ? (
                 <>
                   <Pause className="w-3.5 h-3.5 fill-current" />
-                  <span>หยุดชั่วคราว</span>
+                  <span>หยุด</span>
                 </>
               ) : (
                 <>
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>เล่นต่อ</span>
+                  <span>เล่น</span>
                 </>
               )}
             </button>
@@ -320,7 +418,7 @@ export function AnimaticPlayer({
           <button
             type="button"
             onClick={() => setShowSubtitles((s) => !s)}
-            className={`h-8 px-2.5 rounded-md border text-xs flex items-center gap-1.5 cursor-pointer ${
+            className={`h-8 px-2.5 rounded-md border text-xs flex items-center gap-1 cursor-pointer ${
               showSubtitles
                 ? "bg-[#e5a93c]/15 border-[#e5a93c]/40 text-[#e5a93c]"
                 : "bg-white/5 border-white/10 text-[#9fa3ad]"

@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
       aspectRatio: body.aspectRatio || "16:9",
     });
 
-    if (result.mode === "gemini" && result.imageUrl) {
+    if ((result.mode === "gemini" || result.mode === "pollinations") && result.imageUrl) {
       return NextResponse.json(result);
     }
 

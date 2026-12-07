@@ -76,7 +76,7 @@ export function StoryboardWorkspace({
   );
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+    <div className="flex-1 min-w-0 flex flex-col lg:overflow-hidden">
       {/* Top Storyboard Bar */}
       <div className="px-4 sm:px-6 py-3 border-b border-white/8 bg-[#0e1014] flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -185,7 +185,7 @@ export function StoryboardWorkspace({
       </div>
 
       {/* Main Scrollable Storyboard Grid / Shot List */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="flex-1 lg:overflow-y-auto p-4 sm:p-6">
         {visibleScenes.length === 0 ? (
           <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center gap-3">
             <Film className="w-8 h-8 text-[#5c606d]" />
@@ -229,6 +229,15 @@ export function StoryboardWorkspace({
                     />
 
                     <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/35 pointer-events-none" />
+
+                    {/* Friendly empty-image cue so users know to tap Generate AI Image */}
+                    {!scene.imageUrl && !isGenerating && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center pointer-events-none">
+                        <span className="px-3 py-1 rounded-full bg-black/65 border border-[#e5a93c]/35 text-[11px] text-[#f2bc57] backdrop-blur-xs">
+                          ยังไม่ได้สร้างภาพ AI · กดปุ่มด้านล่าง
+                        </span>
+                      </div>
+                    )}
 
                     {/* Generating Loader Overlay */}
                     {isGenerating && (
@@ -439,7 +448,7 @@ export function StoryboardWorkspace({
 
       {/* Bottom Proportional Sequence Timeline Ribbon */}
       {project.scenes.length > 0 && (
-        <div className="border-t border-white/8 bg-[#0c0e12] px-4 sm:px-6 py-2.5">
+        <div className="border-t border-white/8 bg-[#0c0e12] px-4 sm:px-6 pt-3 pb-20 lg:py-2.5">
           <div className="flex items-center justify-between mb-1.5">
             <div className="flex items-center gap-2 text-[11px] text-[#9fa3ad]">
               <span className="font-medium">ไทม์ไลน์ลำดับฉาก</span>

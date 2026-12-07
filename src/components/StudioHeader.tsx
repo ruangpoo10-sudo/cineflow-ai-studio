@@ -160,7 +160,7 @@ export function StudioHeader({
           </button>
 
           {exportOpen && (
-            <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-[#181b21] border border-white/12 shadow-2xl py-1.5 z-50">
+            <div className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-56 rounded-xl bg-[#181b21] border border-white/12 shadow-2xl py-1.5 z-50">
               <button
                 id="btn-export-screenplay"
                 type="button"

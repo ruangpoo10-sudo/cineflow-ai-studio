@@ -237,50 +237,12 @@ export function generateConceptBoardDataUri(scene: Pick<Scene, "sceneNumber" | "
   };
 
   const p = palettes[scene.paletteSeed] ?? palettes.amber;
-  const isClose = scene.shotType.includes("Close-Up");
-  const isWide = scene.shotType === "Wide" || scene.shotType === "Establishing" || scene.shotType === "Aerial";
-
-  // Silhouette staging geometry based on shot size
-  const subjectSvg = isClose
-    ? `
-      <ellipse cx="400" cy="215" rx="92" ry="112" fill="${p.bg2}" opacity="0.88"/>
-      <path d="M240 450 C255 340, 325 315, 400 315 C475 315, 545 340, 560 450 Z" fill="${p.bg2}" opacity="0.92"/>
-      <path d="M465 130 C495 165, 502 225, 472 285" stroke="${p.glow}" stroke-width="3" fill="none" opacity="0.72"/>
-    `
-    : isWide
-      ? `
-      <rect x="65" y="135" width="95" height="215" fill="${p.bg2}" opacity="0.78"/>
-      <rect x="175" y="95" width="75" height="255" fill="${p.bg2}" opacity="0.62"/>
-      <rect x="570" y="120" width="120" height="230" fill="${p.bg2}" opacity="0.76"/>
-      <line x1="0" y1="350" x2="800" y2="350" stroke="${p.glow}" stroke-width="1.5" opacity="0.45"/>
-      <circle cx="385" cy="296" r="14" fill="${p.bg2}"/>
-      <path d="M368 350 L376 312 L394 312 L402 350 Z" fill="${p.bg2}"/>
-      <ellipse cx="385" cy="356" rx="38" ry="5" fill="${p.glow}" opacity="0.25"/>
-    `
-      : `
-      <rect x="80" y="90" width="210" height="260" rx="2" fill="none" stroke="${p.mid}" stroke-width="1.5" opacity="0.55"/>
-      <circle cx="485" cy="182" r="44" fill="${p.bg2}" opacity="0.9"/>
-      <path d="M395 450 C404 310, 440 246, 485 246 C530 246, 566 310, 575 450 Z" fill="${p.bg2}" opacity="0.92"/>
-      <path d="M446 156 C432 185, 434 218, 452 242" stroke="${p.glow}" stroke-width="2.5" fill="none" opacity="0.65"/>
-    `;
-
-  // Motion indicator arrow
-  const motionArrow =
-    scene.cameraMovement === "Slow Dolly In"
-      ? `<path d="M90 390 L145 360 M135 356 L147 359 L142 371" stroke="${p.ink}" stroke-width="1.8" fill="none" opacity="0.75"/>`
-      : scene.cameraMovement === "Pan Right" || scene.cameraMovement === "Tracking Shot"
-        ? `<path d="M85 385 L155 385 M144 378 L156 385 L144 392" stroke="${p.ink}" stroke-width="1.8" fill="none" opacity="0.75"/>`
-        : scene.cameraMovement === "Pan Left"
-          ? `<path d="M155 385 L85 385 M96 378 L84 385 L96 392" stroke="${p.ink}" stroke-width="1.8" fill="none" opacity="0.75"/>`
-          : scene.cameraMovement === "Crane Up"
-            ? `<path d="M105 400 L105 342 M98 352 L105 340 L112 352" stroke="${p.ink}" stroke-width="1.8" fill="none" opacity="0.75"/>`
-            : `<rect x="88" y="374" width="22" height="16" fill="none" stroke="${p.ink}" stroke-width="1.5" opacity="0.6"/>`;
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450" data-scene="${scene.sceneNumber}">
   <defs>
-    <radialGradient id="keyLight" cx="62%" cy="32%" r="64%">
-      <stop offset="0%" stop-color="${p.glow}" stop-opacity="0.36"/>
-      <stop offset="55%" stop-color="${p.mid}" stop-opacity="0.32"/>
+    <radialGradient id="keyLight" cx="50%" cy="46%" r="65%">
+      <stop offset="0%" stop-color="${p.glow}" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="${p.mid}" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="${p.bg2}" stop-opacity="1"/>
     </radialGradient>
     <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
@@ -292,20 +254,24 @@ export function generateConceptBoardDataUri(scene: Pick<Scene, "sceneNumber" | "
   <rect width="800" height="450" fill="url(#keyLight)"/>
   <!-- Rule of thirds cinema reticle -->
   <g stroke="${p.ink}" stroke-opacity="0.11" stroke-width="1">
-    <line x1="266.6" y1="24" x2="266.6" y2="426"/>
-    <line x1="533.3" y1="24" x2="533.3" y2="426"/>
-    <line x1="24" y1="150" x2="776" y2="150"/>
-    <line x1="24" y1="300" x2="776" y2="300"/>
+    <line x1="266.6" y1="28" x2="266.6" y2="422"/>
+    <line x1="533.3" y1="28" x2="533.3" y2="422"/>
+    <line x1="28" y1="150" x2="772" y2="150"/>
+    <line x1="28" y1="300" x2="772" y2="300"/>
   </g>
   <!-- Viewfinder corner brackets -->
-  <g stroke="${p.glow}" stroke-opacity="0.45" stroke-width="1.5" fill="none">
-    <path d="M28 54 L28 28 L54 28"/>
-    <path d="M746 28 L772 28 L772 54"/>
-    <path d="M28 396 L28 422 L54 422"/>
-    <path d="M746 422 L772 422 L772 396"/>
+  <g stroke="${p.glow}" stroke-opacity="0.45" stroke-width="1.6" fill="none">
+    <path d="M30 58 L30 30 L58 30"/>
+    <path d="M742 30 L770 30 L770 58"/>
+    <path d="M30 392 L30 420 L58 420"/>
+    <path d="M742 420 L770 420 L770 392"/>
   </g>
-  ${subjectSvg}
-  ${motionArrow}
+  <!-- Subtle center viewfinder cross -->
+  <g stroke="${p.glow}" stroke-opacity="0.32" stroke-width="1.2">
+    <line x1="384" y1="225" x2="416" y2="225"/>
+    <line x1="400" y1="209" x2="400" y2="241"/>
+    <circle cx="400" cy="225" r="34" fill="none" stroke-dasharray="4 6"/>
+  </g>
 </svg>`;
 
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;

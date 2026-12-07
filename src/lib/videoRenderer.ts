@@ -1,5 +1,11 @@
 import { AspectRatio, CameraMovement, Scene } from "./types";
 import { generateConceptBoardDataUri } from "./cinemaUtils";
+import {
+  createAudioContext,
+  extractSpokenLine,
+  pcm16ToWavBuffer,
+  scheduleCinemaScore,
+} from "./audioEngine";
 
 export interface VideoRenderOptions {
   scenes: Scene[];
@@ -7,6 +13,8 @@ export interface VideoRenderOptions {
   quality: "720p" | "1080p";
   includeSubtitles: boolean;
   includeAmbientAudio: boolean;
+  includeVoiceover?: boolean;
+  audioCtx?: AudioContext | null;
   canvas: HTMLCanvasElement;
   signal?: AbortSignal;
   onProgress?: (progress: {
@@ -23,6 +31,8 @@ export interface VideoRenderResult {
   mimeType: string;
   extension: "mp4" | "webm";
   durationSec: number;
+  hasVoiceover: boolean;
+  hasMusic: boolean;
 }
 
 export function getVideoDimensions(
@@ -81,7 +91,8 @@ function computeCameraTransform(
   movement: CameraMovement,
   progress: number
 ): { scale: number; tx: number; ty: number } {
-  const ease = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+  const ease =
+    progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
   switch (movement) {
     case "Slow Dolly In":
       return { scale: 1 + ease * 0.12, tx: 0, ty: -ease * 0.015 };
@@ -158,7 +169,6 @@ function drawSubtitleBox(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  // Wrap lines cleanly for both Thai and English
   const rawLines = clean.split(/\r?\n/);
   const wrapped: string[] = [];
   for (const raw of rawLines) {
@@ -188,7 +198,7 @@ function drawSubtitleBox(
   const boxX = (width - boxWidth) / 2;
   const boxY = height - boxHeight - Math.round(height * 0.055);
 
-  ctx.fillStyle = "rgba(8, 10, 14, 0.72)";
+  ctx.fillStyle = "rgba(8, 10, 14, 0.74)";
   ctx.beginPath();
   ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 10);
   ctx.fill();
@@ -202,65 +212,41 @@ function drawSubtitleBox(
   ctx.restore();
 }
 
-function createAmbientAudioStream(durationSec: number): {
-  stream: MediaStream;
-  cleanup: () => void;
-} | null {
+async function fetchVoiceoverBuffer(
+  audioCtx: AudioContext,
+  text: string
+): Promise<AudioBuffer | null> {
   try {
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-
-    const audioCtx = new AudioCtx();
-    const dest = audioCtx.createMediaStreamDestination();
-    const masterGain = audioCtx.createGain();
-    masterGain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-    masterGain.gain.exponentialRampToValueAtTime(0.08, audioCtx.currentTime + 1.2);
-    masterGain.gain.setValueAtTime(
-      0.08,
-      audioCtx.currentTime + Math.max(1.5, durationSec - 1.2)
-    );
-    masterGain.gain.exponentialRampToValueAtTime(
-      0.0001,
-      audioCtx.currentTime + durationSec + 0.2
-    );
-    masterGain.connect(dest);
-
-    // Warm cinematic D-minor ambient pad (D2, A2, F3)
-    const freqs = [73.42, 110.0, 174.61];
-    const oscs = freqs.map((freq, idx) => {
-      const osc = audioCtx.createOscillator();
-      const filter = audioCtx.createBiquadFilter();
-      osc.type = idx === 0 ? "sine" : "triangle";
-      osc.frequency.value = freq;
-      filter.type = "lowpass";
-      filter.frequency.value = 380;
-      osc.connect(filter);
-      filter.connect(masterGain);
-      osc.start();
-      return osc;
+    const res = await fetch("/api/ai/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
     });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+    if (!data.audioBase64) return null;
 
-    return {
-      stream: dest.stream,
-      cleanup: () => {
-        oscs.forEach((o) => {
-          try {
-            o.stop();
-          } catch {
-            // ignore
-          }
-        });
-        audioCtx.close().catch(() => {});
-      },
-    };
+    const binary = atob(data.audioBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    const mime = (data.mimeType || "").toLowerCase();
+    const audioArrayBuffer =
+      mime.includes("pcm") || mime.includes("l16")
+        ? pcm16ToWavBuffer(bytes, 24000)
+        : bytes.buffer;
+
+    return await audioCtx.decodeAudioData(audioArrayBuffer.slice(0));
   } catch {
     return null;
   }
 }
 
 /**
- * Renders storyboard scenes into a downloadable HD MP4/WebM video right in the browser.
+ * Renders storyboard scenes into a downloadable HD MP4/WebM video right in the browser
+ * with audible cinema music and optional Gemini AI voiceover.
  */
 export async function renderStoryboardToVideo(
   options: VideoRenderOptions
@@ -271,6 +257,8 @@ export async function renderStoryboardToVideo(
     quality,
     includeSubtitles,
     includeAmbientAudio,
+    includeVoiceover = false,
+    audioCtx: providedCtx,
     canvas,
     signal,
     onProgress,
@@ -295,7 +283,6 @@ export async function renderStoryboardToVideo(
     statusText: "กำลังโหลดภาพทุกฉาก...",
   });
 
-  // Preload all scene frames (falling back to SVG concept board if image fails)
   const loadedImages: HTMLImageElement[] = [];
   for (const scene of scenes) {
     const primarySrc = scene.imageUrl || generateConceptBoardDataUri(scene);
@@ -307,14 +294,57 @@ export async function renderStoryboardToVideo(
   }
 
   const totalDuration = scenes.reduce((sum, s) => sum + Math.max(1, s.durationSec), 0);
+  const startTimes: number[] = [];
+  let cursor = 0;
+  for (const sc of scenes) {
+    startTimes.push(cursor);
+    cursor += Math.max(1, sc.durationSec);
+  }
+
+  // Prepare Web Audio mixer (must resume for iOS Safari)
+  let audioCtx: AudioContext | null = null;
+  let ownedAudioCtx = false;
+  let audioStreamDest: MediaStreamAudioDestinationNode | null = null;
+  let hasVoiceover = false;
+  let hasMusic = false;
+
+  if (includeAmbientAudio || includeVoiceover) {
+    audioCtx = providedCtx ?? createAudioContext();
+    ownedAudioCtx = !providedCtx;
+    if (audioCtx) {
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume().catch(() => {});
+      }
+      audioStreamDest = audioCtx.createMediaStreamDestination();
+    }
+  }
+
+  // Optional Gemini AI Voiceover synthesis per scene
+  const voiceBuffers: Array<AudioBuffer | null> = scenes.map(() => null);
+  if (includeVoiceover && audioCtx) {
+    for (let i = 0; i < scenes.length; i++) {
+      if (signal?.aborted) throw new Error("ยกเลิกการสร้างวิดีโอแล้ว");
+      const line = extractSpokenLine(scenes[i].dialogue || "");
+      if (!line) continue;
+      onProgress?.({
+        percent: 5 + Math.round((i / scenes.length) * 10),
+        sceneIndex: i,
+        totalScenes: scenes.length,
+        statusText: `กำลังสร้างเสียงพากย์ AI ฉากที่ ${i + 1}/${scenes.length}...`,
+      });
+      const buf = await fetchVoiceoverBuffer(audioCtx, line);
+      if (buf) {
+        voiceBuffers[i] = buf;
+        hasVoiceover = true;
+      }
+    }
+  }
+
   const { mimeType, extension } = pickSupportedVideoMimeType();
-
   const canvasStream = canvas.captureStream(30);
-  const audioBundle = includeAmbientAudio ? createAmbientAudioStream(totalDuration) : null;
-
   const combinedStream = new MediaStream([
     ...canvasStream.getVideoTracks(),
-    ...(audioBundle ? audioBundle.stream.getAudioTracks() : []),
+    ...(audioStreamDest ? audioStreamDest.stream.getAudioTracks() : []),
   ]);
 
   const recorder = mimeType
@@ -338,11 +368,26 @@ export async function renderStoryboardToVideo(
 
   recorder.start(250);
 
-  const startTimes: number[] = [];
-  let cursor = 0;
-  for (const sc of scenes) {
-    startTimes.push(cursor);
-    cursor += Math.max(1, sc.durationSec);
+  // Schedule audible cinema piano/pad score & voiceovers synced to recording start
+  if (audioCtx && audioStreamDest) {
+    const audioStart = audioCtx.currentTime + 0.05;
+    if (includeAmbientAudio) {
+      scheduleCinemaScore(audioCtx, audioStreamDest, totalDuration, hasVoiceover ? 0.2 : 0.34);
+      hasMusic = true;
+    }
+
+    if (hasVoiceover) {
+      voiceBuffers.forEach((buf, idx) => {
+        if (!buf || !audioCtx || !audioStreamDest) return;
+        const src = audioCtx.createBufferSource();
+        const vGain = audioCtx.createGain();
+        vGain.gain.value = 1.0;
+        src.buffer = buf;
+        src.connect(vGain);
+        vGain.connect(audioStreamDest);
+        src.start(audioStart + startTimes[idx] + 0.2);
+      });
+    }
   }
 
   const startTimestamp = performance.now();
@@ -362,7 +407,6 @@ export async function renderStoryboardToVideo(
           return;
         }
 
-        // Determine active scene
         let idx = 0;
         for (let i = 0; i < startTimes.length; i++) {
           if (elapsed >= startTimes[i]) idx = i;
@@ -374,11 +418,9 @@ export async function renderStoryboardToVideo(
         const sceneElapsed = elapsed - sceneStart;
         const sceneProgress = Math.max(0, Math.min(1, sceneElapsed / sceneDur));
 
-        // Clear background
         ctx.fillStyle = "#08090b";
         ctx.fillRect(0, 0, width, height);
 
-        // Draw previous scene during crossfade
         if (idx > 0 && sceneElapsed < fadeDuration) {
           const prevScene = scenes[idx - 1];
           const prevCam = computeCameraTransform(prevScene.cameraMovement, 1);
@@ -394,9 +436,9 @@ export async function renderStoryboardToVideo(
           );
         }
 
-        // Draw current scene
         const cam = computeCameraTransform(scene.cameraMovement, sceneProgress);
-        const currentAlpha = idx > 0 && sceneElapsed < fadeDuration ? sceneElapsed / fadeDuration : 1;
+        const currentAlpha =
+          idx > 0 && sceneElapsed < fadeDuration ? sceneElapsed / fadeDuration : 1;
         drawCoverImage(
           ctx,
           loadedImages[idx],
@@ -408,7 +450,6 @@ export async function renderStoryboardToVideo(
           currentAlpha
         );
 
-        // Subtle cinema vignette
         const grad = ctx.createLinearGradient(0, 0, 0, height);
         grad.addColorStop(0, "rgba(0,0,0,0.22)");
         grad.addColorStop(0.5, "rgba(0,0,0,0)");
@@ -416,14 +457,12 @@ export async function renderStoryboardToVideo(
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
 
-        // Subtitles
         if (includeSubtitles) {
           const subText = scene.dialogue || scene.title;
           drawSubtitleBox(ctx, subText, width, height);
         }
 
-        // Progress update
-        const percent = Math.min(99, Math.round((elapsed / totalDuration) * 100));
+        const percent = Math.min(99, 15 + Math.round((elapsed / totalDuration) * 84));
         onProgress?.({
           percent,
           sceneIndex: idx,
@@ -440,7 +479,9 @@ export async function renderStoryboardToVideo(
     if (recorder.state !== "inactive") {
       recorder.stop();
     }
-    audioBundle?.cleanup();
+    if (ownedAudioCtx && audioCtx) {
+      audioCtx.close().catch(() => {});
+    }
   }
 
   const blob = await recordingFinished;
@@ -459,5 +500,7 @@ export async function renderStoryboardToVideo(
     mimeType: mimeType || "video/webm",
     extension,
     durationSec: totalDuration,
+    hasVoiceover,
+    hasMusic,
   };
 }

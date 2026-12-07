@@ -17,6 +17,8 @@ const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models
 const TEXT_MODEL_CHAIN = [
   "gemini-3.5-flash-lite",
   "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
 ];
 
@@ -25,6 +27,12 @@ const IMAGE_MODEL_CHAIN = [
   "gemini-3.1-flash-lite-image",
   "gemini-3.1-flash-image",
   "gemini-2.5-flash-image",
+];
+
+const TTS_MODEL_CHAIN = [
+  "gemini-3.8-flash-lite-tts",
+  "gemini-3.1-flash-tts-preview",
+  "gemini-2.5-flash-preview-tts",
 ];
 
 async function callGeminiJson<T>(prompt: string): Promise<T | null> {
@@ -76,7 +84,7 @@ export interface AIImageRequest {
 }
 
 export interface AIImageResponse {
-  mode: "gemini" | "fallback";
+  mode: "gemini" | "pollinations" | "fallback";
   imageUrl?: string;
   model?: string;
   error?: string;
@@ -97,12 +105,6 @@ function mapGeminiAspectRatio(ratio: AspectRatio): string {
 
 export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AIImageResponse> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return {
-      mode: "fallback",
-      error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในระบบ จึงยังไม่สามารถสร้างภาพ AI ได้",
-    };
-  }
 
   const fullPrompt = [
     "Create a single high-resolution cinematic film storyboard still frame with no text, no watermarks, no borders, and no speech bubbles.",
@@ -116,78 +118,172 @@ export async function generateSceneImageWithAI(req: AIImageRequest): Promise<AII
 
   const geminiRatio = mapGeminiAspectRatio(req.aspectRatio);
   let lastStatus = 0;
-  let lastErrorText = "";
 
-  for (const model of IMAGE_MODEL_CHAIN) {
-    // Try with explicit imageConfig first, then without if rejected with 400
-    const payloadVariants = [
-      {
-        contents: [{ parts: [{ text: fullPrompt }] }],
-        generationConfig: {
-          responseModalities: ["IMAGE"],
-          imageConfig: { aspectRatio: geminiRatio },
-        },
-      },
-      {
-        contents: [{ parts: [{ text: fullPrompt }] }],
-        generationConfig: {
-          responseModalities: ["IMAGE", "TEXT"],
-        },
-      },
-    ];
-
-    for (const payload of payloadVariants) {
-      try {
-        const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
+  if (apiKey) {
+    for (const model of IMAGE_MODEL_CHAIN) {
+      const payloadVariants = [
+        {
+          contents: [{ parts: [{ text: fullPrompt }] }],
+          generationConfig: {
+            responseModalities: ["IMAGE"],
+            imageConfig: { aspectRatio: geminiRatio },
           },
-          body: JSON.stringify(payload),
-        });
+        },
+        {
+          contents: [{ parts: [{ text: fullPrompt }] }],
+          generationConfig: {
+            responseModalities: ["IMAGE", "TEXT"],
+          },
+        },
+      ];
 
-        if (!response.ok) {
-          lastStatus = response.status;
-          lastErrorText = (await response.text()).slice(0, 220);
-          // Only retry second payload variant on 400 (bad config shape)
-          if (response.status === 400) continue;
-          break;
+      for (const payload of payloadVariants) {
+        try {
+          const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify(payload),
+          });
+
+          if (!response.ok) {
+            lastStatus = response.status;
+            if (response.status === 400) continue;
+            break;
+          }
+
+          const data = await response.json();
+          const parts = data?.candidates?.[0]?.content?.parts as
+            | Array<{ inlineData?: { mimeType?: string; data?: string } }>
+            | undefined;
+
+          const imgPart = parts?.find((p) => p.inlineData?.data);
+          if (imgPart?.inlineData?.data) {
+            const mime = imgPart.inlineData.mimeType || "image/png";
+            return {
+              mode: "gemini",
+              model,
+              imageUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+            };
+          }
+        } catch {
+          // try next model
         }
-
-        const data = await response.json();
-        const parts = data?.candidates?.[0]?.content?.parts as
-          | Array<{ inlineData?: { mimeType?: string; data?: string } }>
-          | undefined;
-
-        const imgPart = parts?.find((p) => p.inlineData?.data);
-        if (imgPart?.inlineData?.data) {
-          const mime = imgPart.inlineData.mimeType || "image/png";
-          return {
-            mode: "gemini",
-            model,
-            imageUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-          };
-        }
-      } catch (err) {
-        lastErrorText = err instanceof Error ? err.message : "Network error";
       }
     }
   }
 
-  const friendlyError =
-    lastStatus === 429
-      ? "โควตาการสร้างภาพ AI เต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่อีกครั้ง"
+  // Secondary fallback: Pollinations Classic endpoint when Gemini key is absent or image quota is unavailable
+  if (apiKey) {
+    try {
+      const shortPrompt = `${req.prompt.slice(0, 260)}, ${req.visualStyle}, cinematic film still, ultra detailed, no text`;
+      const dims =
+        req.aspectRatio === "9:16"
+          ? { w: 576, h: 1024 }
+          : req.aspectRatio === "1:1"
+            ? { w: 768, h: 768 }
+            : { w: 1024, h: 576 };
+      const seed = Math.floor(Math.random() * 999999);
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+        shortPrompt
+      )}?width=${dims.w}&height=${dims.h}&seed=${seed}&nologo=true`;
+
+      const res = await fetch(url, { signal: AbortSignal.timeout(18000) });
+      const contentType = res.headers.get("content-type") || "";
+      if (res.ok && contentType.startsWith("image/")) {
+        const arr = Buffer.from(await res.arrayBuffer());
+        if (arr.byteLength > 5000) {
+          return {
+            mode: "pollinations",
+            model: "pollinations-classic",
+            imageUrl: `data:${contentType};base64,${arr.toString("base64")}`,
+          };
+        }
+      }
+    } catch {
+      // ignore fallback timeout
+    }
+  }
+
+  const friendlyError = !apiKey
+    ? "ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในระบบ จึงยังไม่สามารถสร้างภาพ AI ได้"
+    : lastStatus === 429
+      ? "โควตาสร้างภาพ AI เต็มชั่วคราว กรุณารอสักครู่แล้วกดลองใหม่"
       : lastStatus === 401 || lastStatus === 403
-        ? "API Key ไม่มีสิทธิ์ใช้งานโมเดลสร้างภาพหรือยังไม่ได้เปิดสิทธิ์ใน Google AI Studio"
-        : `ไม่สามารถสร้างภาพ AI ได้ในขณะนี้ (${lastStatus || "timeout"})${
-            lastErrorText ? "" : ""
-          }`;
+        ? "คีย์ Gemini ยังไม่มีสิทธิ์สร้างภาพ (อาจต้องเปิด Billing หรือตรวจสอบสิทธิ์ใน Google AI Studio)"
+        : `สร้างภาพ AI ไม่สำเร็จชั่วคราว (รหัส ${lastStatus || "timeout"}) ลองกดใหม่อีกครั้งหรืออัปโหลดภาพเองได้ครับ`;
 
   return {
     mode: "fallback",
     error: friendlyError,
   };
+}
+
+export interface AIVoiceoverResponse {
+  audioBase64?: string;
+  mimeType?: string;
+  model?: string;
+  error?: string;
+}
+
+export async function generateVoiceoverWithAI(text: string): Promise<AIVoiceoverResponse> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return { error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY" };
+  }
+
+  for (const model of TTS_MODEL_CHAIN) {
+    try {
+      const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `Read the following narration naturally and cinematically:\n${text}`,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: "Kore",
+                },
+              },
+            },
+          },
+        }),
+      });
+
+      if (!response.ok) continue;
+      const data = await response.json();
+      const parts = data?.candidates?.[0]?.content?.parts as
+        | Array<{ inlineData?: { mimeType?: string; data?: string } }>
+        | undefined;
+      const audioPart = parts?.find((p) => p.inlineData?.data);
+      if (audioPart?.inlineData?.data) {
+        return {
+          audioBase64: audioPart.inlineData.data,
+          mimeType: audioPart.inlineData.mimeType || "audio/L16;rate=24000",
+          model,
+        };
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return { error: "โมเดลเสียงพากย์ AI ยังไม่พร้อมใช้งานสำหรับคีย์นี้" };
 }
 
 export async function generateAIScript(req: AIScriptRequest): Promise<AIScriptResponse> {

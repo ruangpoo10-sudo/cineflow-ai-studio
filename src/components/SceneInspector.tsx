@@ -203,7 +203,7 @@ export function SceneInspector({
         </div>
       </div>
 
-      <div className="p-4 space-y-5">
+      <div className="p-4 pb-24 xl:pb-6 space-y-5">
         {/* Visual Preview & Primary AI Image CTA */}
         <div className="space-y-2.5">
           <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-white/10">

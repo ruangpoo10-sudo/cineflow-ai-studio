@@ -176,10 +176,12 @@ export default function CineFlowStudioPage() {
     });
   };
 
-  const handleGenerateSceneImage = async (sceneId: string): Promise<boolean> => {
-    const targetScene = activeProject.scenes.find((s) => s.id === sceneId);
-    if (!targetScene) return false;
-
+  const generateImageForSceneObj = async (
+    targetScene: Scene,
+    visualStyle = activeProject.visualStyle,
+    aspectRatio = activeProject.aspectRatio
+  ): Promise<boolean> => {
+    const sceneId = targetScene.id;
     setGeneratingImageSceneIds((prev) =>
       prev.includes(sceneId) ? prev : [...prev, sceneId]
     );
@@ -196,8 +198,8 @@ export default function CineFlowStudioPage() {
           prompt,
           sceneTitle: targetScene.title,
           slugline: targetScene.slugline,
-          visualStyle: activeProject.visualStyle,
-          aspectRatio: activeProject.aspectRatio,
+          visualStyle,
+          aspectRatio,
         }),
       });
 
@@ -219,17 +221,20 @@ export default function CineFlowStudioPage() {
     }
   };
 
-  const handleGenerateAllMissingImages = async () => {
-    const missing = activeProject.scenes.filter((s) => !s.imageUrl);
-    const targets = missing.length > 0 ? missing : activeProject.scenes;
-    if (targets.length === 0) return;
+  const handleGenerateSceneImage = async (sceneId: string): Promise<boolean> => {
+    const targetScene = activeProject.scenes.find((s) => s.id === sceneId);
+    if (!targetScene) return false;
+    return generateImageForSceneObj(targetScene);
+  };
 
+  const generateImagesBatch = async (targets: Scene[]) => {
+    if (targets.length === 0) return;
     setIsBatchGeneratingImages(true);
     let successCount = 0;
 
     try {
       for (const sc of targets) {
-        const ok = await handleGenerateSceneImage(sc.id);
+        const ok = await generateImageForSceneObj(sc);
         if (ok) successCount++;
       }
       if (successCount > 0) {
@@ -238,6 +243,12 @@ export default function CineFlowStudioPage() {
     } finally {
       setIsBatchGeneratingImages(false);
     }
+  };
+
+  const handleGenerateAllMissingImages = async () => {
+    const missing = activeProject.scenes.filter((s) => !s.imageUrl);
+    const targets = missing.length > 0 ? missing : activeProject.scenes;
+    await generateImagesBatch(targets);
   };
 
   const handleDuplicateScene = (sceneId: string) => {
@@ -302,7 +313,7 @@ export default function CineFlowStudioPage() {
   };
 
   return (
-    <div className="min-h-screen h-screen flex flex-col bg-[#0b0c0e] text-[#f3f2ec] overflow-hidden">
+    <div className="min-h-dvh lg:h-dvh flex flex-col bg-[#0b0c0e] text-[#f3f2ec] lg:overflow-hidden">
       <StudioHeader
         project={activeProject}
         activeTab={activeTab}
@@ -314,7 +325,7 @@ export default function CineFlowStudioPage() {
         onToggleSidebar={() => setIsSidebarOpen((o) => !o)}
       />
 
-      <main className="flex-1 min-h-0 flex overflow-hidden">
+      <main className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden">
         <ProjectSidebar
           projects={projects}
           activeProjectId={activeProject.id}
@@ -336,7 +347,7 @@ export default function CineFlowStudioPage() {
         />
 
         {activeTab === "storyboard" ? (
-          <div className="flex-1 min-w-0 flex flex-col xl:flex-row overflow-hidden">
+          <div className="flex-1 min-w-0 flex flex-col xl:flex-row lg:overflow-hidden">
             <StoryboardWorkspace
               project={activeProject}
               selectedSceneId={selectedScene?.id ?? null}
@@ -384,7 +395,14 @@ export default function CineFlowStudioPage() {
               setActiveTab("storyboard");
               notify(`อัปเดต ${next.length} ฉากไปยังหน้าสตอรี่บอร์ดแล้ว`);
             }}
-            onApplyGeneratedScript={({ title, logline, scriptContent, scenes, mode }) => {
+            onApplyGeneratedScript={({
+              title,
+              logline,
+              scriptContent,
+              scenes,
+              mode,
+              autoGenerateImages,
+            }) => {
               const next = reindexScenes(scenes);
               updateActiveProject((proj) => ({
                 ...proj,
@@ -398,8 +416,11 @@ export default function CineFlowStudioPage() {
               notify(
                 `สร้างบทและ ${next.length} ฉากสำเร็จ (${
                   mode === "gemini" ? "Gemini AI" : "Studio Engine"
-                }) — กดสร้างภาพ AI ต่อได้เลย!`
+                })${autoGenerateImages ? " — กำลังสร้างภาพ AI ให้อัตโนมัติ..." : ""}`
               );
+              if (autoGenerateImages) {
+                void generateImagesBatch(next);
+              }
             }}
           />
         )}

@@ -26,6 +26,7 @@ interface ScriptWorkspaceProps {
     scriptContent: string;
     scenes: Scene[];
     mode: "gemini" | "studio-engine";
+    autoGenerateImages: boolean;
   }) => void;
 }
 
@@ -69,6 +70,7 @@ export function ScriptWorkspace({
   const [visualStyle, setVisualStyle] = useState<VisualStyle>(project.visualStyle);
   const [sceneCount, setSceneCount] = useState(4);
   const [language, setLanguage] = useState<"th" | "en">("th");
+  const [autoGenerateImages, setAutoGenerateImages] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -128,6 +130,7 @@ export function ScriptWorkspace({
         scriptContent: data.scriptContent,
         scenes: generatedScenes,
         mode: data.mode,
+        autoGenerateImages,
       });
     } catch {
       setErrorMsg("เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่อีกครั้ง");
@@ -137,7 +140,7 @@ export function ScriptWorkspace({
   };
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col xl:flex-row-reverse overflow-y-auto xl:overflow-hidden">
+    <div className="flex-1 min-w-0 flex flex-col xl:flex-row-reverse lg:overflow-y-auto xl:overflow-hidden">
       {/* AI Script Generator Panel (First on mobile for instant usability!) */}
       <aside className="w-full xl:w-[390px] shrink-0 border-b xl:border-b-0 xl:border-l border-white/8 bg-[#101216] p-5 xl:overflow-y-auto">
         <div className="flex items-center gap-2 mb-1">
@@ -245,6 +248,16 @@ export function ScriptWorkspace({
             </label>
           </div>
 
+          <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#161920] border border-white/8 text-xs text-[#e5e6eb] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoGenerateImages}
+              onChange={(e) => setAutoGenerateImages(e.target.checked)}
+              className="accent-[#e5a93c] w-4 h-4"
+            />
+            <span>สร้างภาพ AI ให้ทุกฉากต่อให้อัตโนมัติทันที</span>
+          </label>
+
           {errorMsg && (
             <div className="p-2.5 rounded-lg bg-[#e05a5a]/15 border border-[#e05a5a]/35 text-xs text-[#f2a6a6]">
               {errorMsg}
@@ -306,7 +319,7 @@ export function ScriptWorkspace({
           </div>
         </div>
 
-        <div className="flex-1 xl:overflow-y-auto p-4 sm:p-6 bg-[#0b0c0e]">
+        <div className="flex-1 xl:overflow-y-auto p-4 sm:p-6 pb-24 xl:pb-6 bg-[#0b0c0e]">
           <div className="max-w-3xl mx-auto">
             <div className="mb-2.5 text-[11px] text-[#7c808d]">
               แก้ไขบทในช่องด้านล่างได้อิสระ เมื่อแก้เสร็จให้กด{" "}

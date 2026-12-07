@@ -6,6 +6,7 @@ import {
   Download,
   Film,
   Loader2,
+  Mic,
   Music,
   Play,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
 import { Project } from "@/lib/types";
 import { formatDurationShort, getAspectCss, getTotalDuration } from "@/lib/cinemaUtils";
 import { ASPECT_RATIO_LABELS } from "@/lib/thaiLabels";
+import { createAudioContext } from "@/lib/audioEngine";
 import { renderStoryboardToVideo, VideoRenderResult } from "@/lib/videoRenderer";
 
 interface VideoStudioModalProps {
@@ -38,6 +40,7 @@ export function VideoStudioModal({
   const [quality, setQuality] = useState<"720p" | "1080p">("720p");
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
   const [includeAmbientAudio, setIncludeAmbientAudio] = useState(true);
+  const [includeVoiceover, setIncludeVoiceover] = useState(true);
 
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, statusText: "" });
@@ -68,6 +71,13 @@ export function VideoStudioModal({
   const handleStartRender = async () => {
     if (!canvasRef.current || targetScenes.length === 0) return;
 
+    // Unlock AudioContext synchronously inside user click gesture (required for iOS Safari audio!)
+    const unlockedAudioCtx =
+      includeAmbientAudio || includeVoiceover ? createAudioContext() : null;
+    if (unlockedAudioCtx && unlockedAudioCtx.state === "suspended") {
+      await unlockedAudioCtx.resume().catch(() => {});
+    }
+
     if (result?.url) {
       URL.revokeObjectURL(result.url);
       setResult(null);
@@ -75,7 +85,7 @@ export function VideoStudioModal({
 
     setErrorMsg(null);
     setIsRendering(true);
-    setProgress({ percent: 0, statusText: "กำลังเตรียมภาพและเสียง..." });
+    setProgress({ percent: 0, statusText: "กำลังเตรียมภาพ ดนตรี และเสียงพากย์..." });
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -87,6 +97,8 @@ export function VideoStudioModal({
         quality,
         includeSubtitles,
         includeAmbientAudio,
+        includeVoiceover,
+        audioCtx: unlockedAudioCtx,
         canvas: canvasRef.current,
         signal: controller.signal,
         onProgress: (p) => setProgress({ percent: p.percent, statusText: p.statusText }),
@@ -98,6 +110,7 @@ export function VideoStudioModal({
     } finally {
       setIsRendering(false);
       abortRef.current = null;
+      unlockedAudioCtx?.close().catch(() => {});
     }
   };
 
@@ -119,8 +132,8 @@ export function VideoStudioModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-3xl rounded-2xl bg-[#13161c] border border-white/12 shadow-2xl overflow-hidden my-auto">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-sm overflow-y-auto">
+      <div className="w-full max-w-3xl rounded-2xl bg-[#13161c] border border-white/12 shadow-2xl overflow-hidden my-4 sm:my-auto">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -129,10 +142,10 @@ export function VideoStudioModal({
             </div>
             <div>
               <h2 className="text-sm sm:text-base font-semibold text-[#f3f2ec]">
-                เจนเป็นวิดีโอ (สร้างไฟล์วิดีโอพร้อมดาวน์โหลด)
+                เจนเป็นวิดีโอ (พร้อมเสียงและซับไตเติล)
               </h2>
               <p className="text-[11px] text-[#9fa3ad]">
-                รวมภาพสตอรี่บอร์ด เอฟเฟกต์เคลื่อนกล้อง ซับไตเติล และเสียงบรรยากาศเป็นไฟล์วิดีโอจริง
+                รวมภาพสตอรี่บอร์ด เอฟเฟกต์กล้อง ดนตรีภาพยนตร์ และเสียงพากย์เป็นไฟล์วิดีโอจริง
               </p>
             </div>
           </div>
@@ -153,14 +166,12 @@ export function VideoStudioModal({
 
         <div className="p-5 space-y-5">
           {/* Preview / Result Viewport */}
-          <div className="rounded-xl bg-black border border-white/10 overflow-hidden flex flex-col items-center justify-center min-h-[220px] sm:min-h-[280px] relative">
-            {/* Rendered Video Player */}
+          <div className="rounded-xl bg-black border border-white/10 overflow-hidden flex flex-col items-center justify-center min-h-[210px] sm:min-h-[270px] relative">
             {result ? (
               <video
                 src={result.url}
                 controls
                 playsInline
-                autoPlay
                 className="w-full max-h-[380px] object-contain bg-black"
               />
             ) : (
@@ -174,7 +185,7 @@ export function VideoStudioModal({
                 />
 
                 {!isRendering && (
-                  <div className="p-8 text-center space-y-3 max-w-md">
+                  <div className="p-7 text-center space-y-3 max-w-md">
                     <div className="w-12 h-12 rounded-full bg-[#e5a93c]/12 border border-[#e5a93c]/30 flex items-center justify-center text-[#e5a93c] mx-auto">
                       <Film className="w-5 h-5" />
                     </div>
@@ -183,8 +194,8 @@ export function VideoStudioModal({
                         พร้อมสร้างวิดีโอเรื่อง &ldquo;{project.title}&rdquo;
                       </p>
                       <p className="text-xs text-[#9fa3ad] mt-1">
-                        จำนวน {targetScenes.length} ฉาก · ความยาวรวมประมาณ{" "}
-                        {formatDurationShort(totalSec)} · สัดส่วน{" "}
+                        {targetScenes.length} ฉาก · ความยาว{" "}
+                        {formatDurationShort(totalSec)} ·{" "}
                         {ASPECT_RATIO_LABELS[project.aspectRatio]}
                       </p>
                     </div>
@@ -197,14 +208,13 @@ export function VideoStudioModal({
                       className="text-xs text-[#e5a93c] hover:underline inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Play className="w-3 h-3" />
-                      <span>หรือกดดูพรีวิวแบบเร็ว (ไม่ต้องรอเรนเดอร์)</span>
+                      <span>หรือกดดูพรีวิวพร้อมเสียงแบบเร็ว (ไม่ต้องรอเรนเดอร์)</span>
                     </button>
                   </div>
                 )}
               </>
             )}
 
-            {/* Live Rendering Progress Overlay */}
             {isRendering && (
               <div className="absolute inset-x-4 bottom-4 p-3 rounded-xl bg-black/80 backdrop-blur-md border border-white/12 space-y-2">
                 <div className="flex items-center justify-between text-xs">
@@ -224,7 +234,6 @@ export function VideoStudioModal({
             )}
           </div>
 
-          {/* Settings Grid (hidden while rendering) */}
           {!isRendering && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="p-3.5 rounded-xl bg-[#181c23] border border-white/8 space-y-2.5">
@@ -264,7 +273,7 @@ export function VideoStudioModal({
                   >
                     {project.scenes.map((sc, i) => (
                       <option key={sc.id} value={i}>
-                        ฉากที่ {sc.sceneNumber}: {sc.title} ({sc.durationSec} วินาที)
+                        ฉากที่ {sc.sceneNumber}: {sc.title} ({sc.durationSec} วิ)
                       </option>
                     ))}
                   </select>
@@ -273,7 +282,7 @@ export function VideoStudioModal({
 
               <div className="p-3.5 rounded-xl bg-[#181c23] border border-white/8 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#e5e6eb]">ความคมชัดและตัวเลือก</span>
+                  <span className="text-xs font-medium text-[#e5e6eb]">เสียงและซับไตเติล</span>
                   <select
                     aria-label="ความคมชัดวิดีโอ"
                     value={quality}
@@ -285,19 +294,8 @@ export function VideoStudioModal({
                   </select>
                 </div>
 
-                <div className="flex flex-wrap gap-3 pt-1">
-                  <label className="flex items-center gap-2 text-xs text-[#cfd2da] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeSubtitles}
-                      onChange={(e) => setIncludeSubtitles(e.target.checked)}
-                      className="accent-[#e5a93c] w-4 h-4"
-                    />
-                    <Subtitles className="w-3.5 h-3.5 text-[#e5a93c]" />
-                    <span>ใส่ซับไตเติล</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-xs text-[#cfd2da] cursor-pointer">
+                <div className="flex flex-wrap gap-x-4 gap-y-2 pt-0.5">
+                  <label className="flex items-center gap-1.5 text-xs text-[#cfd2da] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={includeAmbientAudio}
@@ -305,7 +303,29 @@ export function VideoStudioModal({
                       className="accent-[#e5a93c] w-4 h-4"
                     />
                     <Music className="w-3.5 h-3.5 text-[#e5a93c]" />
-                    <span>ดนตรีคลอบรรยากาศ</span>
+                    <span>ดนตรีเปียโน</span>
+                  </label>
+
+                  <label className="flex items-center gap-1.5 text-xs text-[#cfd2da] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeVoiceover}
+                      onChange={(e) => setIncludeVoiceover(e.target.checked)}
+                      className="accent-[#e5a93c] w-4 h-4"
+                    />
+                    <Mic className="w-3.5 h-3.5 text-[#e5a93c]" />
+                    <span>เสียงพากย์ AI</span>
+                  </label>
+
+                  <label className="flex items-center gap-1.5 text-xs text-[#cfd2da] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeSubtitles}
+                      onChange={(e) => setIncludeSubtitles(e.target.checked)}
+                      className="accent-[#e5a93c] w-4 h-4"
+                    />
+                    <Subtitles className="w-3.5 h-3.5 text-[#e5a93c]" />
+                    <span>ซับไตเติล</span>
                   </label>
                 </div>
               </div>
@@ -324,10 +344,15 @@ export function VideoStudioModal({
               {result ? (
                 <span className="text-[#34c77b] flex items-center gap-1.5 font-medium">
                   <CheckCircle2 className="w-4 h-4" />
-                  สร้างวิดีโอสำเร็จ (.{result.extension.toUpperCase()}) พร้อมดาวน์โหลดแล้ว
+                  เสร็จแล้ว (.{result.extension.toUpperCase()})
+                  {result.hasVoiceover
+                    ? " · มีเสียงพากย์ AI + ดนตรี"
+                    : result.hasMusic
+                      ? " · มีดนตรีประกอบแล้ว (เปิดเสียงมือถือเพื่อฟัง)"
+                      : ""}
                 </span>
               ) : (
-                <span>ทำงานฟรีในเบราว์เซอร์ ไม่จำกัดจำนวนครั้ง</span>
+                <span>เปิดเสียงมือถือไว้ด้วยนะครับ เพื่อฟังดนตรีและเสียงพากย์</span>
               )}
             </div>
 
