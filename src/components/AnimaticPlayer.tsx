@@ -21,6 +21,7 @@ import {
   generateConceptBoardDataUri,
   getAspectCss,
   getSceneStartTimes,
+  getTimedSubtitleChunk,
   getTotalDuration,
 } from "@/lib/cinemaUtils";
 import { CAMERA_MOVE_SHORT, SHOT_TYPE_SHORT } from "@/lib/thaiLabels";
@@ -279,9 +280,19 @@ export function AnimaticPlayer({
           {/* Subtitle / Dialogue Overlay */}
           {showSubtitles && (activeScene.dialogue || activeScene.action) && (
             <div className="absolute bottom-4 inset-x-4 sm:inset-x-6 flex flex-col items-center text-center pointer-events-none">
-              <div className="max-w-2xl px-4 py-2 rounded-lg bg-black/70 backdrop-blur-xs border border-white/8">
+              <div className="max-w-2xl px-4 py-2 rounded-lg bg-black/72 backdrop-blur-xs border border-white/8">
                 <p className="text-xs sm:text-sm text-[#f5f3ec] whitespace-pre-line leading-relaxed">
-                  {activeScene.dialogue || activeScene.action}
+                  {getTimedSubtitleChunk(
+                    activeScene.dialogue || activeScene.action,
+                    Math.max(
+                      0,
+                      Math.min(
+                        1,
+                        (currentTime - (startTimes[activeIdx] ?? 0)) /
+                          Math.max(1, activeScene.durationSec)
+                      )
+                    )
+                  )}
                 </p>
               </div>
             </div>

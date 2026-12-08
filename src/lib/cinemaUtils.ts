@@ -48,6 +48,61 @@ export function getSceneStartTimes(scenes: Scene[]): number[] {
 }
 
 /**
+ * Splits a multi-sentence narration/dialogue cleanly into timed subtitle chunks
+ * based on normalized scene progress (0..1) so longer 10s scenes remain easy to read.
+ */
+export function getTimedSubtitleChunk(text: string, progress: number): string {
+  const clean = text.trim();
+  if (!clean) return "";
+  if (clean.length <= 75) return clean;
+
+  // Strip speaker label on first line if present for cleaner subtitle chunks
+  const rawLines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let body = clean;
+  if (rawLines.length > 1 && rawLines[0].length <= 24 && !/[.!?]/.test(rawLines[0])) {
+    body = rawLines.slice(1).join(" ");
+  } else {
+    body = rawLines.join(" ");
+  }
+
+  // Split by Thai/English sentence breaks or commas/spaces into balanced chunks (~55-75 chars)
+  const segments = body
+    .split(/(?<=[.!?…])\s+|(?<=\s)(?=แต่|แล้ว|ก่อนที่|จนกระทั่ง|ทันใดนั้น|สุดท้าย)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  let buf = "";
+  for (const seg of segments) {
+    if (!buf) {
+      buf = seg;
+    } else if ((buf + " " + seg).length <= 82) {
+      buf = `${buf} ${seg}`;
+    } else {
+      chunks.push(buf);
+      buf = seg;
+    }
+  }
+  if (buf) chunks.push(buf);
+
+  // If still a single very long chunk (e.g. Thai without spaces/punctuation), split cleanly in halves/thirds
+  if (chunks.length === 1 && chunks[0].length > 95) {
+    const str = chunks[0];
+    const parts = Math.min(3, Math.ceil(str.length / 72));
+    const step = Math.ceil(str.length / parts);
+    const manual: string[] = [];
+    for (let i = 0; i < str.length; i += step) {
+      manual.push(str.slice(i, i + step).trim());
+    }
+    const clamped = Math.max(0, Math.min(0.9999, progress));
+    return manual[Math.floor(clamped * manual.length)] || str;
+  }
+
+  const clamped = Math.max(0, Math.min(0.9999, progress));
+  return chunks[Math.floor(clamped * chunks.length)] || body;
+}
+
+/**
  * Returns CSS aspect-ratio value for a project aspect ratio.
  */
 export function getAspectCss(ratio: AspectRatio): string {

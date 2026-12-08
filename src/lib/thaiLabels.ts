@@ -75,6 +75,7 @@ export const SCENE_STATUS_LABELS: Record<SceneStatus, string> = {
 };
 
 export const GENRE_OPTIONS = [
+  { value: "Horror / Ghost Story", label: "สยองขวัญ / เรื่องเล่าผี" },
   { value: "Neo-Noir Drama", label: "ดราม่า / ภาพยนตร์กลางคืน" },
   { value: "Sci-Fi Thriller", label: "ไซไฟ / ระทึกขวัญ" },
   { value: "Brand Commercial", label: "โฆษณาสินค้า / แบรนด์" },

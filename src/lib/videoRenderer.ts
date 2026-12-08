@@ -1,5 +1,5 @@
 import { AspectRatio, CameraMovement, Scene } from "./types";
-import { generateConceptBoardDataUri } from "./cinemaUtils";
+import { generateConceptBoardDataUri, getTimedSubtitleChunk } from "./cinemaUtils";
 import {
   createAudioContext,
   extractSpokenLine,
@@ -458,7 +458,7 @@ export async function renderStoryboardToVideo(
         ctx.fillRect(0, 0, width, height);
 
         if (includeSubtitles) {
-          const subText = scene.dialogue || scene.title;
+          const subText = getTimedSubtitleChunk(scene.dialogue || scene.title, sceneProgress);
           drawSubtitleBox(ctx, subText, width, height);
         }
 

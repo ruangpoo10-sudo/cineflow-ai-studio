@@ -147,7 +147,7 @@ async function callGeminiJson<T>(
               "x-goog-api-key": apiKey,
             },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(25000),
+            signal: AbortSignal.timeout(45000),
           });
 
           if (!response.ok) {
@@ -547,35 +547,81 @@ export async function generateAIScript(
   req: AIScriptRequest,
   overrideGeminiKey?: string
 ): Promise<AIScriptResponse & { model?: string; aiError?: string }> {
-  const safeCount = Math.max(2, Math.min(8, Number(req.sceneCount) || 4));
-  const langLabel =
-    req.language === "th"
-      ? "Thai (with standard English sluglines like INT./EXT. and English visualPrompt for image AI)"
-      : "English";
+  const safeCount = Math.max(3, Math.min(12, Number(req.sceneCount) || 9));
+  const targetSec = Math.max(
+    safeCount * 5,
+    Math.min(180, Number(req.targetDurationSec) || safeCount * 10)
+  );
+  const avgSec = Math.round(targetSec / safeCount);
+  const isThai = req.language === "th";
 
-  const prompt = `You are a veteran film director and screenwriter in CineFlow AI Studio.
-Create a completely original, vivid, specific ${safeCount}-scene script and storyboard breakdown strictly based on this premise: "${req.premise}".
-Every scene title, action, and dialogue MUST be specifically written for "${req.premise}" — never use generic filler lines.
-Genre: ${req.genre}. Visual Style: ${req.visualStyle}. Language for title, logline, scene titles, action, dialogue, lighting, and soundCue: ${langLabel}.
+  const prompt = isThai
+    ? `คุณคือนักเขียนบทและผู้กำกับคลิปเล่าเรื่องมืออาชีพ (สไตล์หนังสั้น / คลิปเล่าเรื่อง YouTube & TikTok คุณภาพสูง)
+จงเขียนบทภาพยนตร์และสตอรี่บอร์ดจำนวน ${safeCount} ฉาก ความยาวรวมประมาณ ${targetSec} วินาที (เฉลี่ยฉากละ ~${avgSec} วินาที) จากไอเดีย: "${req.premise}"
+แนวเรื่อง: ${req.genre} | สไตล์ภาพ: ${req.visualStyle}
 
-Return ONLY valid JSON matching this exact shape:
+กติกาสำคัญเพื่อให้เนื้อเรื่อง "สนุก ลื่นไหล เข้าใจง่าย ไม่งง และต่อเนื่องกันทั้งเรื่อง":
+1. วางโครงเรื่องต่อเนื่อง 5 ช่วงชัดเจนตลอด ${safeCount} ฉาก:
+   - ช่วงที่ 1 (ฉากเปิด): เปิดปมหรือคำเตือนที่ดึงดูดความสนใจทันที ตั้งคำถามชวนติดตาม
+   - ช่วงที่ 2 (ปูเรื่อง): แนะนำตัวละครหลัก (ตั้งชื่อตัวละครชัดเจนและใช้ชื่อเดิมตลอดเรื่อง) สถานที่ เวลา และเหตุผลว่าทำไมเขาถึงมาอยู่ที่นี่
+   - ช่วงที่ 3 (เหตุการณ์ไต่ระดับ): เล่าเหตุการณ์แปลกหรือปัญหาที่เกิดขึ้นทีละขั้นอย่างมีเหตุมีผล ทุกฉากต้องเชื่อมต่อจากฉากก่อนหน้าเหมือนดูหนังเรื่องเดียวกัน (ห้ามตัดข้ามไปมาจนคนดูงง)
+   - ช่วงที่ 4 (จุดพีค / หักมุม): จุดที่ตึงเครียดหรือพีคที่สุดของเรื่อง เฉลยความจริงหรือเหตุการณ์ชวนลุ้นอย่างชัดเจน
+   - ช่วงที่ 5 (บทสรุป): ปิดเรื่องให้เคลียร์ปมทั้งหมด ทิ้งข้อคิดหรือความรู้สึกขนลุก/ประทับใจไว้ในฉากสุดท้าย
+2. ช่อง "dialogue" ให้เขียนเป็น **บทพากย์เล่าเรื่องภาษาไทยที่พูดเป็นธรรมชาติ เหมือนนักเล่าเรื่องมืออาชีพกำลังเล่าให้คนดูฟังต่อเนื่องกันจากฉาก 1 ถึงฉาก ${safeCount}** ความยาวฉากละประมาณ 2-3 ประโยค (อ่านออกเสียงได้ประมาณ ${avgSec} วินาทีพอดี) ไม่ต้องใส่ชื่อตัวละครนำหน้าถ้าเป็นผู้บรรยายเล่าเรื่อง
+3. ช่อง "durationSec" ของทุกฉากรวมกันต้องได้ประมาณ ${targetSec} วินาที (ฉากละ ${Math.max(7, avgSec - 2)}-${Math.min(14, avgSec + 2)} วินาที)
+4. ช่อง "visualPrompt" เขียนเป็นภาษาอังกฤษละเอียดระดับภาพยนตร์ เพื่อให้ AI สร้างภาพได้สวยตรงกับเนื้อหาในฉากนั้นๆ และคงลักษณะตัวละครหลักให้สอดคล้องกันทุกฉาก
+
+ตอบกลับเป็น JSON ที่ถูกต้องเท่านั้นตามรูปแบบนี้:
 {
-  "title": "Evocative film title",
-  "logline": "One compelling sentence",
+  "title": "ชื่อเรื่องภาษาไทยที่น่าดึงดูด",
+  "logline": "เรื่องย่อ 1 ประโยคที่ชัดเจน",
   "scenes": [
     {
       "sceneNumber": 1,
       "slugline": "EXT. LOCATION - NIGHT",
-      "title": "Specific scene title",
-      "action": "Visual, filmable 2-sentence action description specific to the story",
-      "dialogue": "CHARACTER\\nSpecific compelling line of dialogue for this story",
+      "title": "ชื่อฉากสั้นๆ ภาษาไทย",
+      "action": "คำอธิบายภาพและเหตุการณ์ที่เกิดขึ้นในฉากนี้ 2 ประโยคชัดเจน",
+      "dialogue": "บทพากย์เล่าเรื่องหรือคำพูดภาษาไทยที่เป็นธรรมชาติ ต่อเนื่องกับฉากก่อนหน้า 2-3 ประโยค",
+      "soundCue": "เสียงประกอบและดนตรีที่เหมาะกับฉากนี้ (ภาษาไทย)",
+      "visualPrompt": "Detailed English cinematic storyboard prompt matching ${req.visualStyle}, consistent character appearance, no text",
+      "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",
+      "cameraMovement": "Static | Slow Dolly In | Dolly Out | Tracking Shot | Pan Left | Pan Right | Crane Up | Handheld",
+      "lens": "18mm | 24mm | 35mm | 50mm | 85mm | 135mm",
+      "lighting": "บรรยากาศแสงของฉากนี้ (ภาษาไทย)",
+      "durationSec": ${avgSec},
+      "paletteSeed": "amber | slate | crimson | emerald | monochrome",
+      "status": "draft"
+    }
+  ]
+}`
+    : `You are a veteran film director and narrative screenwriter in CineFlow AI Studio.
+Create a gripping, crystal-clear, cohesive ${safeCount}-scene story totaling ~${targetSec} seconds (~${avgSec}s per scene) strictly based on: "${req.premise}".
+Genre: ${req.genre} | Visual Style: ${req.visualStyle}.
+
+CRITICAL STORYTELLING RULES:
+1. Build one seamless, easy-to-follow 5-act story across all ${safeCount} scenes (Hook -> Setup with consistent named protagonist -> Escalating cause-and-effect events -> Clear Climax/Reveal -> Satisfying Ending). Every scene MUST directly continue from the previous scene.
+2. In "dialogue", write natural continuous voiceover narration or spoken dialogue (~2-3 vivid sentences, ~${avgSec}s of spoken delivery per scene) that flows seamlessly from Scene 1 to Scene ${safeCount}.
+3. Total "durationSec" across all scenes must equal approximately ${targetSec} seconds.
+4. Keep character appearance consistent in every "visualPrompt".
+
+Return ONLY valid JSON:
+{
+  "title": "Compelling film title",
+  "logline": "One clear sentence summarizing the complete story",
+  "scenes": [
+    {
+      "sceneNumber": 1,
+      "slugline": "EXT. LOCATION - NIGHT",
+      "title": "Short scene title",
+      "action": "Clear 2-sentence visual description",
+      "dialogue": "Natural continuous narration/dialogue for this ~${avgSec}s beat",
       "soundCue": "Specific ambient and score cue",
-      "visualPrompt": "Detailed English cinematography prompt for image generation matching ${req.visualStyle}",
+      "visualPrompt": "Detailed English cinematic prompt matching ${req.visualStyle}, no text",
       "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",
       "cameraMovement": "Static | Slow Dolly In | Dolly Out | Tracking Shot | Pan Left | Pan Right | Crane Up | Handheld",
       "lens": "18mm | 24mm | 35mm | 50mm | 85mm | 135mm",
       "lighting": "Concise lighting design note",
-      "durationSec": 6,
+      "durationSec": ${avgSec},
       "paletteSeed": "amber | slate | crimson | emerald | monochrome",
       "status": "draft"
     }
@@ -592,7 +638,7 @@ Return ONLY valid JSON matching this exact shape:
     const normalizedScenes = geminiResult.scenes.slice(0, safeCount).map((sc, idx) => ({
       ...sc,
       sceneNumber: idx + 1,
-      durationSec: Math.max(3, Math.min(20, Number(sc.durationSec) || 6)),
+      durationSec: Math.max(5, Math.min(18, Number(sc.durationSec) || avgSec)),
       status: "draft" as const,
       paletteSeed: (["amber", "slate", "crimson", "emerald", "monochrome"].includes(sc.paletteSeed)
         ? sc.paletteSeed
@@ -615,14 +661,18 @@ Return ONLY valid JSON matching this exact shape:
     };
   }
 
-  const fallback = buildStudioEngineScript(req, safeCount);
+  const fallback = buildStudioEngineScript(req, safeCount, avgSec);
   return {
     ...fallback,
     aiError: outcome.error,
   };
 }
 
-function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptResponse {
+function buildStudioEngineScript(
+  req: AIScriptRequest,
+  count: number,
+  avgSec = 10
+): AIScriptResponse {
   const premise =
     req.premise.trim() ||
     (req.language === "th"
@@ -755,7 +805,7 @@ function buildStudioEngineScript(req: AIScriptRequest, count: number): AIScriptR
       cameraMovement: tpl.move,
       lens: tpl.lens,
       lighting: tpl.lighting,
-      durationSec: tpl.duration,
+      durationSec: avgSec || tpl.duration,
       paletteSeed: tpl.palette,
       status: "draft",
     };

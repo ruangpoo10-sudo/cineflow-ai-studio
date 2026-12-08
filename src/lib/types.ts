@@ -76,6 +76,7 @@ export interface AIScriptRequest {
   genre: string;
   visualStyle: VisualStyle;
   sceneCount: number;
+  targetDurationSec?: number;
   language: "th" | "en";
 }
 

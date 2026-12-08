@@ -35,6 +35,12 @@ interface ScriptWorkspaceProps {
 
 const PROMPT_STARTERS = [
   {
+    label: "เรื่องเล่าผี ขับรถกลางคืน",
+    premise:
+      "เรื่องเล่าผี ข้อห้ามตอนขับรถกลางคืนผ่านถนนสายเปลี่ยวต่างจังหวัด ที่มีคนโบกรถกลางสายฝน",
+    genre: "Horror / Ghost Story",
+  },
+  {
     label: "หนังสั้นไซไฟกรุงเทพฯ",
     premise:
       "นักซ่อมนาฬิกาในกรุงเทพฯ ยุค 2049 ค้นพบนาฬิกาที่สามารถย้อนความทรงจำกลับไปได้เพียง 30 วินาที",
@@ -54,6 +60,13 @@ const PROMPT_STARTERS = [
   },
 ];
 
+const DURATION_PRESETS = [
+  { id: "30", label: "30 วินาที (4 ฉาก — สั้นกระชับ)", seconds: 30, scenes: 4 },
+  { id: "60", label: "1 นาที (6 ฉาก — พอดีคำ)", seconds: 60, scenes: 6 },
+  { id: "90", label: "1 นาที 30 วินาที (9 ฉาก — แนะนำ)", seconds: 90, scenes: 9 },
+  { id: "120", label: "2 นาที (12 ฉาก — หนังสั้นจัดเต็ม)", seconds: 120, scenes: 12 },
+];
+
 const STYLE_OPTIONS: VisualStyle[] = [
   "Neo-Noir Tungsten",
   "35mm Kodak Grain",
@@ -70,13 +83,16 @@ export function ScriptWorkspace({
   onApplyGeneratedScript,
 }: ScriptWorkspaceProps) {
   const [premise, setPremise] = useState("");
-  const [genre, setGenre] = useState(project.genre || "Neo-Noir Drama");
+  const [genre, setGenre] = useState(project.genre || "Horror / Ghost Story");
   const [visualStyle, setVisualStyle] = useState<VisualStyle>(project.visualStyle);
-  const [sceneCount, setSceneCount] = useState(4);
+  const [durationPresetId, setDurationPresetId] = useState("90");
   const [language, setLanguage] = useState<"th" | "en">("th");
-  const [autoGenerateImages, setAutoGenerateImages] = useState(true);
+  const [autoGenerateImages, setAutoGenerateImages] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const selectedDuration =
+    DURATION_PRESETS.find((d) => d.id === durationPresetId) ?? DURATION_PRESETS[2];
 
   const scriptMetrics = useMemo(() => {
     const parsed = parseScreenplayToScenes(project.scriptContent, project.scenes);
@@ -114,7 +130,8 @@ export function ScriptWorkspace({
           premise: premise.trim(),
           genre,
           visualStyle,
-          sceneCount,
+          sceneCount: selectedDuration.scenes,
+          targetDurationSec: selectedDuration.seconds,
           language,
         }),
       });
@@ -214,16 +231,17 @@ export function ScriptWorkspace({
             </label>
 
             <label className="block">
-              <span className="text-[11px] text-[#8e929e] block mb-1">จำนวนฉาก</span>
+              <span className="text-[11px] text-[#8e929e] block mb-1">ความยาววิดีโอ</span>
               <select
-                value={sceneCount}
-                onChange={(e) => setSceneCount(Number(e.target.value))}
+                value={durationPresetId}
+                onChange={(e) => setDurationPresetId(e.target.value)}
                 className="w-full h-8 px-2 rounded-lg bg-[#161920] border border-white/10 text-xs text-[#f3f2ec]"
               >
-                <option value={3}>3 ฉาก (สั้นกระชับ)</option>
-                <option value={4}>4 ฉาก (กำลังดี)</option>
-                <option value={5}>5 ฉาก (เล่าเรื่องครบ)</option>
-                <option value={6}>6 ฉาก (จัดเต็ม)</option>
+                {DURATION_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
               </select>
             </label>
           </div>

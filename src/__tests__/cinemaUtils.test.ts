@@ -4,6 +4,7 @@ import {
   formatTimecode,
   generateConceptBoardDataUri,
   getSceneStartTimes,
+  getTimedSubtitleChunk,
   getTotalDuration,
   parseScreenplayToScenes,
   scenesToScreenplay,
@@ -136,5 +137,35 @@ describe("audioEngine", () => {
     expect(wav.byteLength).toBe(44 + 8);
     const header = String.fromCharCode(...new Uint8Array(wav, 0, 4));
     expect(header).toBe("RIFF");
+  });
+
+  it("splits long narration into timed subtitle chunks cleanly", () => {
+    const longThai =
+      "คืนนั้นฝนตกหนักมากจนแทบมองไม่เห็นทางข้างหน้า แต่ทันใดนั้นเขากลับเห็นเงาคนยืนโบกรถอยู่ริมถนนเปลี่ยว แล้วเสียงเคาะกระจกก็ดังขึ้นเบาๆ จากด้านหลังรถ";
+    const first = getTimedSubtitleChunk(longThai, 0.1);
+    const last = getTimedSubtitleChunk(longThai, 0.9);
+    expect(first.length).toBeGreaterThan(10);
+    expect(last.length).toBeGreaterThan(10);
+    expect(first).not.toBe(last);
+  });
+
+  it("supports 9-scene 90-second (~1.30 min) script breakdown", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const res = await generateAIScript({
+        premise: "เรื่องเล่าผี ข้อห้ามตอนขับรถกลางคืน",
+        genre: "Horror / Ghost Story",
+        visualStyle: "Neo-Noir Tungsten",
+        sceneCount: 9,
+        targetDurationSec: 90,
+        language: "th",
+      });
+      expect(res.scenes).toHaveLength(9);
+      const total = res.scenes.reduce((s, sc) => s + sc.durationSec, 0);
+      expect(total).toBe(90);
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+    }
   });
 });

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateAIScript } from "@/lib/aiEngine";
 import { AIScriptRequest } from "@/lib/types";
 
-export const maxDuration = 45;
+export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   try {
@@ -19,9 +19,10 @@ export async function POST(request: NextRequest) {
     const result = await generateAIScript(
       {
         premise: body.premise.trim(),
-        genre: body.genre?.trim() || "Neo-Noir Drama",
+        genre: body.genre?.trim() || "Horror / Ghost Story",
         visualStyle: body.visualStyle || "Neo-Noir Tungsten",
-        sceneCount: Number(body.sceneCount) || 4,
+        sceneCount: Number(body.sceneCount) || 9,
+        targetDurationSec: Number(body.targetDurationSec) || 90,
         language: body.language === "en" ? "en" : "th",
       },
       headerGeminiKey

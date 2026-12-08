@@ -64,7 +64,8 @@ export function NewProjectModal({
             premise: premise.trim(),
             genre,
             visualStyle,
-            sceneCount: 4,
+            sceneCount: 9,
+            targetDurationSec: 90,
             language,
           }),
         });
@@ -284,7 +285,7 @@ export function NewProjectModal({
             <div className="text-xs">
               <span className="font-medium text-[#f3f2ec] flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#e5a93c]" />
-                ให้ AI เขียนบทและแตกเป็น 4 ฉากให้อัตโนมัติ
+                ให้ AI เขียนบทและแตกเป็น 9 ฉาก (~1.30 นาที) อัตโนมัติ
               </span>
               <span className="text-[11px] text-[#8e929e] block mt-0.5">
                 หลังจากนั้นคุณสามารถกดสร้างภาพ AI และเจนเป็นวิดีโอต่อได้ทันที
