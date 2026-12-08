@@ -4,6 +4,7 @@ import {
   SceneStatus,
   ShotType,
   VisualStyle,
+  VoicePresetId,
 } from "./types";
 
 export const SHOT_TYPE_LABELS: Record<ShotType, string> = {
@@ -83,3 +84,52 @@ export const GENRE_OPTIONS = [
   { value: "Documentary Short", label: "สารคดีสั้น / เล่าเรื่อง" },
   { value: "Romantic Slice of Life", label: "โรแมนติก / อบอุ่นหัวใจ" },
 ];
+
+export interface VoicePresetConfig {
+  id: VoicePresetId;
+  label: string;
+  shortLabel: string;
+  geminiVoice: string;
+  stylePrompt: string;
+}
+
+export const VOICE_PRESET_OPTIONS: VoicePresetConfig[] = [
+  {
+    id: "horror-deep",
+    label: "เล่าเรื่องผี / ลึกลับ (เสียงชายทุ้มนุ่ม)",
+    shortLabel: "เล่าเรื่องผี (ชายทุ้ม)",
+    geminiVoice: "Charon",
+    stylePrompt:
+      "พูดด้วยน้ำเสียงนักเล่าเรื่องผีและเรื่องลึกลับมืออาชีพ เสียงทุ้มนุ่ม ลึก จังหวะเนิบช้า เว้นวรรคชวนลุ้นและเป็นธรรมชาติเหมือนคนจริงกำลังเล่าให้เพื่อนฟังยามดึก ห้ามอ่านแบบหุ่นยนต์:",
+  },
+  {
+    id: "warm-female",
+    label: "นักเล่าเรื่องหญิง (เสียงนุ่ม อบอุ่น)",
+    shortLabel: "เล่าเรื่อง (หญิงนุ่ม)",
+    geminiVoice: "Aoede",
+    stylePrompt:
+      "พูดด้วยน้ำเสียงนักเล่าเรื่องหญิงที่อบอุ่น นุ่มนวล อ่อนโยน ชัดถ้อยชัดคำ มีอารมณ์ร่วมและจังหวะหายใจที่เป็นธรรมชาติเหมือนมนุษย์จริง:",
+  },
+  {
+    id: "cinema-male",
+    label: "พากย์หนัง / สารคดี (เสียงชายสุขุม)",
+    shortLabel: "พากย์หนัง (ชายสุขุม)",
+    geminiVoice: "Fenrir",
+    stylePrompt:
+      "พูดด้วยน้ำเสียงผู้บรรยายภาพยนตร์และสารคดีระดับโรงหนัง เสียงชายทุ้มชัดเจน สุขุม น่าเชื่อถือ ทรงพลัง และจังหวะเป็นธรรมชาติ:",
+  },
+  {
+    id: "bright-modern",
+    label: "โฆษณา / รีวิว (เสียงสดใส เป็นกันเอง)",
+    shortLabel: "สดใส / โฆษณา",
+    geminiVoice: "Zephyr",
+    stylePrompt:
+      "พูดด้วยน้ำเสียงสดใส เป็นกันเอง ทันสมัย จังหวะกระชับชวนฟังเหมือนครีเอเตอร์มืออาชีพเล่าเรื่องอย่างเป็นธรรมชาติ:",
+  },
+];
+
+export function getVoicePresetConfig(id?: VoicePresetId): VoicePresetConfig {
+  return (
+    VOICE_PRESET_OPTIONS.find((v) => v.id === id) ?? VOICE_PRESET_OPTIONS[0]
+  );
+}

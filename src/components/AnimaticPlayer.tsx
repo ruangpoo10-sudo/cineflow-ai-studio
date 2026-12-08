@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   Captions,
+  Loader2,
   Mic,
   MicOff,
   Pause,
@@ -15,7 +16,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { CameraMovement, Project } from "@/lib/types";
+import { CameraMovement, Project, VoicePresetId } from "@/lib/types";
 import {
   formatTimecode,
   generateConceptBoardDataUri,
@@ -24,8 +25,14 @@ import {
   getTimedSubtitleChunk,
   getTotalDuration,
 } from "@/lib/cinemaUtils";
-import { CAMERA_MOVE_SHORT, SHOT_TYPE_SHORT } from "@/lib/thaiLabels";
 import {
+  CAMERA_MOVE_SHORT,
+  SHOT_TYPE_SHORT,
+  VOICE_PRESET_OPTIONS,
+} from "@/lib/thaiLabels";
+import {
+  createAudioContext,
+  fetchAIVoiceoverAudioBuffer,
   speakLineInBrowser,
   startLiveSoundtrack,
   stopBrowserSpeech,
@@ -35,6 +42,9 @@ interface AnimaticPlayerProps {
   project: Project;
   isOpen: boolean;
   initialSceneIndex?: number;
+  voicePreset: VoicePresetId;
+  geminiKey?: string;
+  onVoicePresetChange: (preset: VoicePresetId) => void;
   onClose: () => void;
   onOpenVideoStudio?: () => void;
 }
@@ -63,6 +73,9 @@ export function AnimaticPlayer({
   project,
   isOpen,
   initialSceneIndex = 0,
+  voicePreset,
+  geminiKey,
+  onVoicePresetChange,
   onClose,
   onOpenVideoStudio,
 }: AnimaticPlayerProps) {
@@ -74,11 +87,14 @@ export function AnimaticPlayer({
   const [showSubtitles, setShowSubtitles] = useState(true);
   const [musicEnabled, setMusicEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceState, setVoiceState] = useState<"idle" | "loading" | "ai" | "browser">("idle");
 
+  const sharedAudioCtxRef = useRef<AudioContext | null>(null);
   const soundtrackRef = useRef<{ stop: () => void; setMuted: (muted: boolean) => void } | null>(
     null
   );
-  const lastSpokenSceneIdRef = useRef<string | null>(null);
+  const currentVoiceSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const lastSpokenKeyRef = useRef<string | null>(null);
 
   let activeIdx = 0;
   for (let i = 0; i < startTimes.length; i++) {
@@ -86,45 +102,128 @@ export function AnimaticPlayer({
   }
   const activeScene = project.scenes[activeIdx] ?? project.scenes[0];
 
-  // Manage live Web Audio piano soundtrack while playing
+  const getOrCreateAudioCtx = () => {
+    if (!sharedAudioCtxRef.current) {
+      sharedAudioCtxRef.current = createAudioContext();
+    }
+    if (sharedAudioCtxRef.current?.state === "suspended") {
+      sharedAudioCtxRef.current.resume().catch(() => {});
+    }
+    return sharedAudioCtxRef.current;
+  };
+
+  const stopActiveVoice = () => {
+    stopBrowserSpeech();
+    if (currentVoiceSourceRef.current) {
+      try {
+        currentVoiceSourceRef.current.stop();
+      } catch {
+        // ignore
+      }
+      currentVoiceSourceRef.current = null;
+    }
+  };
+
+  // Manage live Web Audio cinema soundtrack (gently ducked so natural voiceover stands out)
   useEffect(() => {
     if (!isOpen) return;
 
     if (isPlaying && musicEnabled) {
-      if (!soundtrackRef.current) {
-        soundtrackRef.current = startLiveSoundtrack(null, 0.28);
+      const ctx = getOrCreateAudioCtx();
+      if (!soundtrackRef.current && ctx) {
+        soundtrackRef.current = startLiveSoundtrack(ctx, voiceEnabled ? 0.16 : 0.28);
       } else {
-        soundtrackRef.current.setMuted(false);
+        soundtrackRef.current?.setMuted(false);
       }
     } else if (soundtrackRef.current) {
       soundtrackRef.current.setMuted(true);
     }
-  }, [isOpen, isPlaying, musicEnabled]);
+  }, [isOpen, isPlaying, musicEnabled, voiceEnabled]);
 
-  // Cleanup audio & speech on unmount/close
+  // Cleanup on unmount
   useEffect(() => {
     return () => {
       soundtrackRef.current?.stop();
       soundtrackRef.current = null;
-      stopBrowserSpeech();
+      stopActiveVoice();
+      sharedAudioCtxRef.current?.close().catch(() => {});
+      sharedAudioCtxRef.current = null;
     };
   }, []);
 
-  // Speak Thai/English narration automatically when scene changes
+  // Speak natural Gemini AI Thai narration when scene or voice preset changes (with next-scene prefetch)
   useEffect(() => {
     if (!isOpen || !isPlaying || !voiceEnabled || !activeScene) {
-      if (!isPlaying || !voiceEnabled) stopBrowserSpeech();
+      if (!isPlaying || !voiceEnabled) stopActiveVoice();
       return;
     }
 
-    if (lastSpokenSceneIdRef.current !== activeScene.id) {
-      lastSpokenSceneIdRef.current = activeScene.id;
-      const lineToSpeak = activeScene.dialogue || activeScene.title;
-      if (lineToSpeak) {
+    const spokenKey = `${activeScene.id}::${voicePreset}`;
+    if (lastSpokenKeyRef.current === spokenKey) return;
+    lastSpokenKeyRef.current = spokenKey;
+
+    const lineToSpeak = activeScene.dialogue || activeScene.title;
+    if (!lineToSpeak.trim()) return;
+
+    let cancelled = false;
+    stopActiveVoice();
+
+    const playVoice = async () => {
+      const ctx = getOrCreateAudioCtx();
+      if (!ctx) {
+        setVoiceState("browser");
+        speakLineInBrowser(lineToSpeak);
+        return;
+      }
+
+      setVoiceState("loading");
+      const res = await fetchAIVoiceoverAudioBuffer(ctx, lineToSpeak, {
+        voicePreset,
+        geminiKey,
+      });
+
+      if (cancelled) return;
+
+      if (res.buffer) {
+        setVoiceState("ai");
+        try {
+          if (ctx.state === "suspended") await ctx.resume();
+          const source = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          gain.gain.value = 1.05;
+          source.buffer = res.buffer;
+          source.connect(gain);
+          gain.connect(ctx.destination);
+          currentVoiceSourceRef.current = source;
+          source.start();
+        } catch {
+          setVoiceState("browser");
+          speakLineInBrowser(lineToSpeak);
+        }
+
+        // Prefetch next scene's natural AI voiceover silently so the next cut has zero delay
+        const nextScene = project.scenes[activeIdx + 1];
+        if (nextScene) {
+          const nextLine = nextScene.dialogue || nextScene.title;
+          if (nextLine.trim()) {
+            void fetchAIVoiceoverAudioBuffer(ctx, nextLine, {
+              voicePreset,
+              geminiKey,
+            });
+          }
+        }
+      } else {
+        setVoiceState("browser");
         speakLineInBrowser(lineToSpeak);
       }
-    }
-  }, [isOpen, isPlaying, voiceEnabled, activeScene]);
+    };
+
+    void playVoice();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isPlaying, voiceEnabled, activeScene, activeIdx, project.scenes, voicePreset, geminiKey]);
 
   // Playback timer
   useEffect(() => {
@@ -171,14 +270,15 @@ export function AnimaticPlayer({
 
   const jumpToScene = (idx: number) => {
     const clamped = Math.max(0, Math.min(project.scenes.length - 1, idx));
-    lastSpokenSceneIdRef.current = null;
-    stopBrowserSpeech();
+    lastSpokenKeyRef.current = null;
+    stopActiveVoice();
     setCurrentTime(startTimes[clamped] ?? 0);
   };
 
   const togglePlay = () => {
+    getOrCreateAudioCtx();
     if (currentTime >= totalDuration - 0.05) {
-      lastSpokenSceneIdRef.current = null;
+      lastSpokenKeyRef.current = null;
       setCurrentTime(0);
       setIsPlaying(true);
     } else {
@@ -190,7 +290,8 @@ export function AnimaticPlayer({
     const next = !musicEnabled;
     setMusicEnabled(next);
     if (next && !soundtrackRef.current && isPlaying) {
-      soundtrackRef.current = startLiveSoundtrack(null, 0.28);
+      const ctx = getOrCreateAudioCtx();
+      if (ctx) soundtrackRef.current = startLiveSoundtrack(ctx, voiceEnabled ? 0.16 : 0.28);
     }
   };
 
@@ -214,7 +315,7 @@ export function AnimaticPlayer({
               type="button"
               onClick={() => {
                 soundtrackRef.current?.stop();
-                stopBrowserSpeech();
+                stopActiveVoice();
                 onClose();
                 onOpenVideoStudio();
               }}
@@ -230,7 +331,7 @@ export function AnimaticPlayer({
             type="button"
             onClick={() => {
               soundtrackRef.current?.stop();
-              stopBrowserSpeech();
+              stopActiveVoice();
               onClose();
             }}
             className="p-1.5 rounded-md text-[#9fa3ad] hover:text-white hover:bg-white/10 cursor-pointer"
@@ -244,7 +345,7 @@ export function AnimaticPlayer({
       {/* Center Screening Viewport */}
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-8 overflow-hidden">
         <div
-          className="relative w-full max-w-4xl max-h-[58dvh] bg-black rounded-xl overflow-hidden border border-white/12 shadow-2xl flex items-center justify-center"
+          className="relative w-full max-w-4xl max-h-[55dvh] bg-black rounded-xl overflow-hidden border border-white/12 shadow-2xl flex items-center justify-center"
           style={{ aspectRatio: getAspectCss(project.aspectRatio) }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -280,7 +381,7 @@ export function AnimaticPlayer({
           {/* Subtitle / Dialogue Overlay */}
           {showSubtitles && (activeScene.dialogue || activeScene.action) && (
             <div className="absolute bottom-4 inset-x-4 sm:inset-x-6 flex flex-col items-center text-center pointer-events-none">
-              <div className="max-w-2xl px-4 py-2 rounded-lg bg-black/72 backdrop-blur-xs border border-white/8">
+              <div className="max-w-2xl px-4 py-2 rounded-lg bg-black/74 backdrop-blur-xs border border-white/8">
                 <p className="text-xs sm:text-sm text-[#f5f3ec] whitespace-pre-line leading-relaxed">
                   {getTimedSubtitleChunk(
                     activeScene.dialogue || activeScene.action,
@@ -299,18 +400,42 @@ export function AnimaticPlayer({
           )}
         </div>
 
-        {/* Audio Status Strip */}
-        <div className="mt-3 flex items-center gap-2 text-xs text-[#9fa3ad] max-w-4xl w-full justify-between px-1">
+        {/* Voice Engine Status & Voice Style Selector */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#9fa3ad] max-w-4xl w-full justify-between px-1">
           <div className="flex items-center gap-2 truncate">
-            <Volume2 className="w-3.5 h-3.5 text-[#e5a93c] shrink-0" />
+            {voiceState === "loading" ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#e5a93c] shrink-0" />
+            ) : (
+              <Mic className="w-3.5 h-3.5 text-[#e5a93c] shrink-0" />
+            )}
             <span className="truncate text-[11px]">
-              {musicEnabled ? "กำลังเล่นดนตรีประกอบ" : "ปิดเสียงดนตรี"}
-              {voiceEnabled ? " + เสียงพากย์ภาษาไทย" : ""}
+              {!voiceEnabled
+                ? "ปิดเสียงพากย์"
+                : voiceState === "loading"
+                  ? "กำลังสร้างเสียงพากย์ธรรมชาติ (Gemini AI)..."
+                  : voiceState === "ai"
+                    ? "กำลังเล่นเสียงพากย์ธรรมชาติ (Gemini AI)"
+                    : voiceState === "browser"
+                      ? "กำลังใช้เสียงพากย์สำรองของเครื่อง"
+                      : "พร้อมเล่นเสียงพากย์ธรรมชาติ"}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-[#7c808d] shrink-0">
-            {project.aspectRatio}
-          </span>
+
+          <select
+            aria-label="เลือกโทนเสียงพากย์"
+            value={voicePreset}
+            onChange={(e) => {
+              lastSpokenKeyRef.current = null;
+              onVoicePresetChange(e.target.value as VoicePresetId);
+            }}
+            className="h-7 px-2 rounded-md bg-[#161920] border border-white/12 text-[11px] text-[#f3f2ec] focus:outline-none focus:border-[#e5a93c]/60"
+          >
+            {VOICE_PRESET_OPTIONS.map((v) => (
+              <option key={v.id} value={v.id}>
+                โทนเสียง: {v.shortLabel}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -333,7 +458,7 @@ export function AnimaticPlayer({
                   type="button"
                   onClick={() => jumpToScene(idx)}
                   style={{ width: `${widthPct}%` }}
-                  className={`relative rounded-md overflow-hidden border text-left px-2 flex items-center justify-between transition-colors cursor-pointer ${
+                  className={`relative rounded-md overflow-hidden border text-left px-1.5 flex items-center justify-between transition-colors cursor-pointer ${
                     isCurrent
                       ? "border-[#e5a93c]/70 bg-[#1e2129]"
                       : "border-white/8 bg-[#14171d] hover:bg-[#1a1d25]"
@@ -344,7 +469,7 @@ export function AnimaticPlayer({
                     style={{ width: `${progressInScene * 100}%` }}
                   />
                   <span className="relative z-10 text-[10px] text-[#e5e6eb] truncate">
-                    ฉาก {scene.sceneNumber}
+                    {scene.sceneNumber}
                   </span>
                 </button>
               );
@@ -365,7 +490,11 @@ export function AnimaticPlayer({
                   : "bg-white/5 border-white/10 text-[#9fa3ad]"
               }`}
             >
-              {musicEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              {musicEnabled ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
               <span className="hidden sm:inline">ดนตรี</span>
             </button>
 
@@ -374,8 +503,8 @@ export function AnimaticPlayer({
               onClick={() => {
                 const next = !voiceEnabled;
                 setVoiceEnabled(next);
-                if (!next) stopBrowserSpeech();
-                else lastSpokenSceneIdRef.current = null;
+                if (!next) stopActiveVoice();
+                else lastSpokenKeyRef.current = null;
               }}
               title={voiceEnabled ? "ปิดเสียงพากย์" : "เปิดเสียงพากย์"}
               className={`h-8 px-2.5 rounded-md border text-xs flex items-center gap-1 cursor-pointer ${
@@ -384,8 +513,12 @@ export function AnimaticPlayer({
                   : "bg-white/5 border-white/10 text-[#9fa3ad]"
               }`}
             >
-              {voiceEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">เสียงพากย์</span>
+              {voiceEnabled ? (
+                <Mic className="w-3.5 h-3.5" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">เสียงพากย์ AI</span>
             </button>
           </div>
 

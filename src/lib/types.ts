@@ -2,6 +2,12 @@ export type AspectRatio = "2.39:1" | "16:9" | "9:16" | "1:1";
 
 export type FrameRate = 24 | 30 | 60;
 
+export type VoicePresetId =
+  | "horror-deep"
+  | "warm-female"
+  | "cinema-male"
+  | "bright-modern";
+
 export type VisualStyle =
   | "Neo-Noir Tungsten"
   | "35mm Kodak Grain"

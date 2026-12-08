@@ -1,17 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateVoiceoverWithAI } from "@/lib/aiEngine";
+import { VoicePresetId } from "@/lib/types";
 
-export const maxDuration = 30;
+export const maxDuration = 45;
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as { text?: string };
+    const body = (await request.json()) as {
+      text?: string;
+      voicePreset?: VoicePresetId;
+    };
     const text = body.text?.trim();
     if (!text) {
       return NextResponse.json({ error: "กรุณาระบุข้อความเสียงพากย์" }, { status: 400 });
     }
 
-    const result = await generateVoiceoverWithAI(text);
+    const headerGeminiKey = request.headers.get("x-gemini-key")?.trim() || undefined;
+
+    const result = await generateVoiceoverWithAI(text, {
+      voicePreset: body.voicePreset,
+      overrideApiKey: headerGeminiKey,
+    });
     if (result.audioBase64) {
       return NextResponse.json(result);
     }

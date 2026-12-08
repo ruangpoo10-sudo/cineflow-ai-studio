@@ -211,7 +211,26 @@ export function extractSpokenLine(dialogue: string): string {
 }
 
 /**
- * Speaks a Thai/English line aloud using Web Speech API (for live Preview).
+ * Picks the most natural installed Thai/English voice in Web Speech API (fallback only).
+ */
+function pickNaturalBrowserVoice(isThai: boolean): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+
+  const langPrefix = isThai ? "th" : "en";
+  const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
+  if (!matching.length) return null;
+
+  // Prefer Enhanced / Premium / Siri / Google Neural voices over default robotic compact voices
+  const preferred = matching.find((v) =>
+    /(enhanced|premium|natural|neural|google|narisa|siri)/i.test(v.name)
+  );
+  return preferred ?? matching[0];
+}
+
+/**
+ * Speaks a Thai/English line aloud using Web Speech API (fallback when AI TTS is unavailable).
  */
 export function speakLineInBrowser(text: string): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -223,8 +242,10 @@ export function speakLineInBrowser(text: string): void {
     const utter = new SpeechSynthesisUtterance(clean);
     const hasThai = /[\u0E00-\u0E7F]/.test(clean);
     utter.lang = hasThai ? "th-TH" : "en-US";
-    utter.rate = 0.96;
-    utter.pitch = 1.0;
+    const voice = pickNaturalBrowserVoice(hasThai);
+    if (voice) utter.voice = voice;
+    utter.rate = hasThai ? 0.92 : 0.95;
+    utter.pitch = 0.96;
     window.speechSynthesis.speak(utter);
   } catch {
     // Ignore browser speech synthesis restrictions
@@ -237,6 +258,83 @@ export function stopBrowserSpeech(): void {
     window.speechSynthesis.cancel();
   } catch {
     // ignore
+  }
+}
+
+// In-memory WAV cache so Preview, Scene Audition, and Video Export share generated AI voiceovers seamlessly
+const voiceWavCache = new Map<string, ArrayBuffer>();
+
+/**
+ * Fetches natural AI voiceover from /api/ai/tts (Gemini TTS), caches the decoded WAV bytes,
+ * and returns a ready-to-play Web Audio AudioBuffer.
+ */
+export async function fetchAIVoiceoverAudioBuffer(
+  audioCtx: AudioContext,
+  text: string,
+  options?: { voicePreset?: string; geminiKey?: string }
+): Promise<{ buffer: AudioBuffer | null; model?: string; error?: string }> {
+  const clean = extractSpokenLine(text);
+  if (!clean) return { buffer: null };
+
+  const preset = options?.voicePreset || "horror-deep";
+  const cacheKey = `${preset}::${clean}`;
+  const cachedWav = voiceWavCache.get(cacheKey);
+  if (cachedWav) {
+    try {
+      const buf = await audioCtx.decodeAudioData(cachedWav.slice(0));
+      return { buffer: buf, model: "cached-ai" };
+    } catch {
+      voiceWavCache.delete(cacheKey);
+    }
+  }
+
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (options?.geminiKey?.trim()) {
+      headers["x-gemini-key"] = options.geminiKey.trim();
+    }
+
+    const res = await fetch("/api/ai/tts", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: clean, voicePreset: preset }),
+    });
+
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      return { buffer: null, error: errData.error };
+    }
+
+    const data = (await res.json()) as {
+      audioBase64?: string;
+      mimeType?: string;
+      model?: string;
+    };
+    if (!data.audioBase64) return { buffer: null };
+
+    const binary = atob(data.audioBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    const mime = (data.mimeType || "").toLowerCase();
+    const audioArrayBuffer =
+      mime.includes("pcm") || mime.includes("l16")
+        ? pcm16ToWavBuffer(bytes, 24000)
+        : bytes.buffer;
+
+    // Keep cache bounded at 30 clips
+    if (voiceWavCache.size >= 30) {
+      const oldestKey = voiceWavCache.keys().next().value;
+      if (oldestKey) voiceWavCache.delete(oldestKey);
+    }
+    voiceWavCache.set(cacheKey, audioArrayBuffer.slice(0));
+
+    const decoded = await audioCtx.decodeAudioData(audioArrayBuffer.slice(0));
+    return { buffer: decoded, model: data.model };
+  } catch {
+    return { buffer: null };
   }
 }
 

@@ -9,8 +9,10 @@ import {
   Scene,
   ShotType,
   VisualStyle,
+  VoicePresetId,
 } from "./types";
 import { scenesToScreenplay } from "./cinemaUtils";
+import { getVoicePresetConfig } from "./thaiLabels";
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -32,9 +34,12 @@ const IMAGE_MODEL_CHAIN = [
 ];
 
 const TTS_MODEL_CHAIN = [
-  "gemini-3.8-flash-lite-tts",
-  "gemini-3.1-flash-tts-preview",
   "gemini-2.5-flash-preview-tts",
+  "gemini-3.1-flash-tts-preview",
+  "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
+  "gemini-2.5-flash-tts",
+  "gemini-2.5-flash-lite-preview-tts",
 ];
 
 const HF_IMAGE_BASE = "https://router.huggingface.co/hf-inference/models";
@@ -481,66 +486,123 @@ export interface AIVoiceoverResponse {
   error?: string;
 }
 
+async function discoverGeminiTtsModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(GEMINI_API_BASE, {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    return (data.models || [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => (m.name || "").replace(/^models\//, ""))
+      .filter((name) => name.includes("tts"));
+  } catch {
+    return [];
+  }
+}
+
 export async function generateVoiceoverWithAI(
   text: string,
-  overrideApiKey?: string
+  options?: { voicePreset?: VoicePresetId; overrideApiKey?: string }
 ): Promise<AIVoiceoverResponse> {
-  const apiKey = overrideApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
+  const apiKey = options?.overrideApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return { error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY" };
   }
 
-  for (const model of TTS_MODEL_CHAIN) {
-    try {
-      const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Read the following narration naturally and cinematically:\n${text}`,
-                },
-              ],
-            },
-          ],
+  const preset = getVoicePresetConfig(options?.voicePreset);
+  const promptedText = `${preset.stylePrompt}\n\n"${text.trim()}"`;
+
+  let lastStatus = 0;
+
+  const tryModels = async (models: string[]): Promise<AIVoiceoverResponse | null> => {
+    for (const model of models) {
+      const payloads = [
+        {
+          contents: [{ role: "user", parts: [{ text: promptedText }] }],
           generationConfig: {
             responseModalities: ["AUDIO"],
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName: "Kore",
+                  voiceName: preset.geminiVoice,
                 },
               },
             },
           },
-        }),
-      });
+        },
+        {
+          contents: [{ role: "user", parts: [{ text: text.trim() }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                voice: preset.geminiVoice,
+              },
+            },
+          },
+        },
+      ];
 
-      if (!response.ok) continue;
-      const data = await response.json();
-      const parts = data?.candidates?.[0]?.content?.parts as
-        | Array<{ inlineData?: { mimeType?: string; data?: string } }>
-        | undefined;
-      const audioPart = parts?.find((p) => p.inlineData?.data);
-      if (audioPart?.inlineData?.data) {
-        return {
-          audioBase64: audioPart.inlineData.data,
-          mimeType: audioPart.inlineData.mimeType || "audio/L16;rate=24000",
-          model,
-        };
+      for (const body of payloads) {
+        try {
+          const response = await fetch(`${GEMINI_API_BASE}/${model}:generateContent`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(25000),
+          });
+
+          if (!response.ok) {
+            lastStatus = response.status;
+            if (response.status === 400) continue;
+            break;
+          }
+
+          const data = await response.json();
+          const parts = data?.candidates?.[0]?.content?.parts as
+            | Array<{ inlineData?: { mimeType?: string; data?: string } }>
+            | undefined;
+          const audioPart = parts?.find((p) => p.inlineData?.data);
+          if (audioPart?.inlineData?.data) {
+            return {
+              audioBase64: audioPart.inlineData.data,
+              mimeType: audioPart.inlineData.mimeType || "audio/L16;rate=24000",
+              model,
+            };
+          }
+        } catch {
+          continue;
+        }
       }
-    } catch {
-      continue;
     }
+    return null;
+  };
+
+  const firstPass = await tryModels(TTS_MODEL_CHAIN);
+  if (firstPass) return firstPass;
+
+  const discovered = await discoverGeminiTtsModels(apiKey);
+  const unseen = discovered.filter((m) => !TTS_MODEL_CHAIN.includes(m));
+  if (unseen.length > 0) {
+    const secondPass = await tryModels(unseen);
+    if (secondPass) return secondPass;
   }
 
-  return { error: "โมเดลเสียงพากย์ AI ยังไม่พร้อมใช้งานสำหรับคีย์นี้" };
+  return {
+    error:
+      lastStatus === 429
+        ? "โควตาเสียงพากย์ Gemini TTS เต็มชั่วคราว (ใช้เสียงเครื่องสำรองแทน)"
+        : "โมเดลเสียงพากย์ AI ยังไม่พร้อมใช้งานสำหรับคีย์นี้",
+  };
 }
 
 export async function generateAIScript(

@@ -14,9 +14,9 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { Project } from "@/lib/types";
+import { Project, VoicePresetId } from "@/lib/types";
 import { formatDurationShort, getAspectCss, getTotalDuration } from "@/lib/cinemaUtils";
-import { ASPECT_RATIO_LABELS } from "@/lib/thaiLabels";
+import { ASPECT_RATIO_LABELS, VOICE_PRESET_OPTIONS } from "@/lib/thaiLabels";
 import { createAudioContext } from "@/lib/audioEngine";
 import { renderStoryboardToVideo, VideoRenderResult } from "@/lib/videoRenderer";
 
@@ -24,6 +24,9 @@ interface VideoStudioModalProps {
   project: Project;
   isOpen: boolean;
   initialSceneIndex?: number;
+  voicePreset: VoicePresetId;
+  geminiKey?: string;
+  onVoicePresetChange: (preset: VoicePresetId) => void;
   onClose: () => void;
   onOpenQuickPreview: () => void;
 }
@@ -32,6 +35,9 @@ export function VideoStudioModal({
   project,
   isOpen,
   initialSceneIndex = 0,
+  voicePreset,
+  geminiKey,
+  onVoicePresetChange,
   onClose,
   onOpenQuickPreview,
 }: VideoStudioModalProps) {
@@ -85,7 +91,7 @@ export function VideoStudioModal({
 
     setErrorMsg(null);
     setIsRendering(true);
-    setProgress({ percent: 0, statusText: "กำลังเตรียมภาพ ดนตรี และเสียงพากย์..." });
+    setProgress({ percent: 0, statusText: "กำลังเตรียมภาพ ดนตรี และเสียงพากย์ธรรมชาติ..." });
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -98,6 +104,8 @@ export function VideoStudioModal({
         includeSubtitles,
         includeAmbientAudio,
         includeVoiceover,
+        voicePreset,
+        geminiKey,
         audioCtx: unlockedAudioCtx,
         canvas: canvasRef.current,
         signal: controller.signal,
@@ -328,6 +336,28 @@ export function VideoStudioModal({
                     <span>ซับไตเติล</span>
                   </label>
                 </div>
+
+                {includeVoiceover && (
+                  <label className="block pt-1">
+                    <span className="text-[10px] text-[#8e929e] block mb-1">
+                      โทนเสียงนักพากย์ AI (ธรรมชาติ)
+                    </span>
+                    <select
+                      aria-label="เลือกโทนเสียงนักพากย์ AI"
+                      value={voicePreset}
+                      onChange={(e) =>
+                        onVoicePresetChange(e.target.value as VoicePresetId)
+                      }
+                      className="w-full h-8 px-2 rounded-lg bg-[#11141a] border border-white/10 text-xs text-[#f3f2ec]"
+                    >
+                      {VOICE_PRESET_OPTIONS.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
             </div>
           )}

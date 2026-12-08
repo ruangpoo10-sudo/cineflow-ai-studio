@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
-import { Project, Scene, WorkspaceTab } from "@/lib/types";
+import { Project, Scene, VoicePresetId, WorkspaceTab } from "@/lib/types";
 import { INITIAL_PROJECTS } from "@/lib/seedData";
 import {
   compressImageDataUri,
@@ -40,6 +40,7 @@ export default function CineFlowStudioPage() {
   const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
   const [hfToken, setHfToken] = useState("");
+  const [voicePreset, setVoicePreset] = useState<VoicePresetId>("horror-deep");
   const [aiWarning, setAiWarning] = useState<string | null>(null);
   const [animaticState, setAnimaticState] = useState<{ open: boolean; startIdx: number }>({
     open: false,
@@ -425,6 +426,8 @@ export default function CineFlowStudioPage() {
             <SceneInspector
               scene={selectedScene}
               visualStyle={activeProject.visualStyle}
+              voicePreset={voicePreset}
+              geminiKey={geminiKey}
               isGeneratingImage={
                 selectedScene ? generatingImageSceneIds.includes(selectedScene.id) : false
               }
@@ -524,6 +527,9 @@ export default function CineFlowStudioPage() {
             0,
             activeProject.scenes.findIndex((s) => s.id === selectedScene?.id)
           )}
+          voicePreset={voicePreset}
+          geminiKey={geminiKey}
+          onVoicePresetChange={setVoicePreset}
           onClose={() => setIsVideoStudioOpen(false)}
           onOpenQuickPreview={() => setAnimaticState({ open: true, startIdx: 0 })}
         />
@@ -534,6 +540,9 @@ export default function CineFlowStudioPage() {
           project={activeProject}
           isOpen={animaticState.open}
           initialSceneIndex={animaticState.startIdx}
+          voicePreset={voicePreset}
+          geminiKey={geminiKey}
+          onVoicePresetChange={setVoicePreset}
           onClose={() => setAnimaticState((s) => ({ ...s, open: false }))}
           onOpenVideoStudio={() => setIsVideoStudioOpen(true)}
         />

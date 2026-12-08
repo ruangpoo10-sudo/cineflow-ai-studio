@@ -17,6 +17,7 @@ import {
 } from "@/lib/aiEngine";
 import { getVideoDimensions } from "@/lib/videoRenderer";
 import { extractSpokenLine, pcm16ToWavBuffer } from "@/lib/audioEngine";
+import { getVoicePresetConfig, VOICE_PRESET_OPTIONS } from "@/lib/thaiLabels";
 
 describe("cinemaUtils", () => {
   it("formats SMPTE timecode accurately across frame rates", () => {
@@ -167,5 +168,16 @@ describe("audioEngine", () => {
     } finally {
       if (prevKey) process.env.GEMINI_API_KEY = prevKey;
     }
+  });
+
+  it("returns valid natural Thai voiceover presets for all 4 personas", () => {
+    expect(VOICE_PRESET_OPTIONS).toHaveLength(4);
+    for (const preset of VOICE_PRESET_OPTIONS) {
+      const cfg = getVoicePresetConfig(preset.id);
+      expect(cfg.id).toBe(preset.id);
+      expect(cfg.geminiVoice.length).toBeGreaterThan(2);
+      expect(cfg.stylePrompt.length).toBeGreaterThan(20);
+    }
+    expect(getVoicePresetConfig(undefined).id).toBe("horror-deep");
   });
 });

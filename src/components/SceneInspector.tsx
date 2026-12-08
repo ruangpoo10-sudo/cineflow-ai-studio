@@ -7,6 +7,7 @@ import {
   Copy,
   ImagePlus,
   Loader2,
+  Mic,
   RotateCcw,
   Sparkles,
   Volume2,
@@ -20,8 +21,14 @@ import {
   SceneStatus,
   ShotType,
   VisualStyle,
+  VoicePresetId,
 } from "@/lib/types";
 import { generateConceptBoardDataUri } from "@/lib/cinemaUtils";
+import {
+  createAudioContext,
+  fetchAIVoiceoverAudioBuffer,
+  speakLineInBrowser,
+} from "@/lib/audioEngine";
 import {
   CAMERA_MOVE_LABELS,
   SCENE_STATUS_LABELS,
@@ -31,6 +38,8 @@ import {
 interface SceneInspectorProps {
   scene: Scene | null;
   visualStyle: VisualStyle;
+  voicePreset?: VoicePresetId;
+  geminiKey?: string;
   isGeneratingImage: boolean;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
@@ -75,6 +84,8 @@ const PALETTES: { id: Scene["paletteSeed"]; swatch: string; label: string }[] = 
 export function SceneInspector({
   scene,
   visualStyle,
+  voicePreset = "horror-deep",
+  geminiKey,
   isGeneratingImage,
   isOpenMobile,
   onCloseMobile,
@@ -84,6 +95,7 @@ export function SceneInspector({
 }: SceneInspectorProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
   const [directorNote, setDirectorNote] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -400,18 +412,61 @@ export function SceneInspector({
             />
           </label>
 
-          <label className="block">
-            <span className="text-[11px] text-[#8e929e] block mb-1">
-              บทพูด / ซับไตเติล (แสดงในวิดีโอ)
-            </span>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[#8e929e]">
+                บทพูด / ซับไตเติล (แสดงในวิดีโอ)
+              </span>
+              <button
+                type="button"
+                disabled={isPreviewingVoice || !(scene.dialogue || scene.title).trim()}
+                onClick={async () => {
+                  const text = scene.dialogue || scene.title;
+                  if (!text.trim()) return;
+                  setIsPreviewingVoice(true);
+                  try {
+                    const ctx = createAudioContext();
+                    if (ctx) {
+                      if (ctx.state === "suspended") await ctx.resume();
+                      const res = await fetchAIVoiceoverAudioBuffer(ctx, text, {
+                        voicePreset,
+                        geminiKey,
+                      });
+                      if (res.buffer) {
+                        const src = ctx.createBufferSource();
+                        src.buffer = res.buffer;
+                        src.connect(ctx.destination);
+                        src.onended = () => ctx.close().catch(() => {});
+                        src.start();
+                        onNotify("กำลังเล่นเสียงพากย์ธรรมชาติ (Gemini AI)");
+                        return;
+                      }
+                      ctx.close().catch(() => {});
+                    }
+                    speakLineInBrowser(text);
+                    onNotify("กำลังเล่นเสียงพากย์สำรองของเครื่อง");
+                  } finally {
+                    setIsPreviewingVoice(false);
+                  }
+                }}
+                className="text-[11px] text-[#e5a93c] hover:underline flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+              >
+                {isPreviewingVoice ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Mic className="w-3 h-3" />
+                )}
+                <span>{isPreviewingVoice ? "กำลังสร้างเสียง..." : "ฟังเสียงพากย์ฉากนี้"}</span>
+              </button>
+            </div>
             <textarea
-              rows={2}
+              rows={3}
               value={scene.dialogue}
               onChange={(e) => onUpdateScene(scene.id, { dialogue: e.target.value })}
               placeholder="พิมพ์คำพูดหรือข้อความซับไตเติลของฉากนี้..."
               className="w-full p-2.5 rounded-lg bg-[#161920] border border-white/10 text-xs text-[#f3f2ec] placeholder:text-[#555966] leading-relaxed focus:outline-none focus:border-[#e5a93c]/60 resize-none"
             />
-          </label>
+          </div>
         </div>
 
         {/* Camera & Movement */}

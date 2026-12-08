@@ -1,9 +1,9 @@
-import { AspectRatio, CameraMovement, Scene } from "./types";
+import { AspectRatio, CameraMovement, Scene, VoicePresetId } from "./types";
 import { generateConceptBoardDataUri, getTimedSubtitleChunk } from "./cinemaUtils";
 import {
   createAudioContext,
   extractSpokenLine,
-  pcm16ToWavBuffer,
+  fetchAIVoiceoverAudioBuffer,
   scheduleCinemaScore,
 } from "./audioEngine";
 
@@ -14,6 +14,8 @@ export interface VideoRenderOptions {
   includeSubtitles: boolean;
   includeAmbientAudio: boolean;
   includeVoiceover?: boolean;
+  voicePreset?: VoicePresetId;
+  geminiKey?: string;
   audioCtx?: AudioContext | null;
   canvas: HTMLCanvasElement;
   signal?: AbortSignal;
@@ -212,41 +214,9 @@ function drawSubtitleBox(
   ctx.restore();
 }
 
-async function fetchVoiceoverBuffer(
-  audioCtx: AudioContext,
-  text: string
-): Promise<AudioBuffer | null> {
-  try {
-    const res = await fetch("/api/ai/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
-    if (!data.audioBase64) return null;
-
-    const binary = atob(data.audioBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-
-    const mime = (data.mimeType || "").toLowerCase();
-    const audioArrayBuffer =
-      mime.includes("pcm") || mime.includes("l16")
-        ? pcm16ToWavBuffer(bytes, 24000)
-        : bytes.buffer;
-
-    return await audioCtx.decodeAudioData(audioArrayBuffer.slice(0));
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Renders storyboard scenes into a downloadable HD MP4/WebM video right in the browser
- * with audible cinema music and optional Gemini AI voiceover.
+ * with audible cinema music and natural Gemini AI voiceover synced to each scene.
  */
 export async function renderStoryboardToVideo(
   options: VideoRenderOptions
@@ -258,6 +228,8 @@ export async function renderStoryboardToVideo(
     includeSubtitles,
     includeAmbientAudio,
     includeVoiceover = false,
+    voicePreset = "horror-deep",
+    geminiKey,
     audioCtx: providedCtx,
     canvas,
     signal,
@@ -293,14 +265,6 @@ export async function renderStoryboardToVideo(
     }
   }
 
-  const totalDuration = scenes.reduce((sum, s) => sum + Math.max(1, s.durationSec), 0);
-  const startTimes: number[] = [];
-  let cursor = 0;
-  for (const sc of scenes) {
-    startTimes.push(cursor);
-    cursor += Math.max(1, sc.durationSec);
-  }
-
   // Prepare Web Audio mixer (must resume for iOS Safari)
   let audioCtx: AudioContext | null = null;
   let ownedAudioCtx = false;
@@ -319,7 +283,7 @@ export async function renderStoryboardToVideo(
     }
   }
 
-  // Optional Gemini AI Voiceover synthesis per scene
+  // Natural Gemini AI Voiceover synthesis per scene (cached!)
   const voiceBuffers: Array<AudioBuffer | null> = scenes.map(() => null);
   if (includeVoiceover && audioCtx) {
     for (let i = 0; i < scenes.length; i++) {
@@ -327,17 +291,38 @@ export async function renderStoryboardToVideo(
       const line = extractSpokenLine(scenes[i].dialogue || "");
       if (!line) continue;
       onProgress?.({
-        percent: 5 + Math.round((i / scenes.length) * 10),
+        percent: 4 + Math.round((i / scenes.length) * 14),
         sceneIndex: i,
         totalScenes: scenes.length,
-        statusText: `กำลังสร้างเสียงพากย์ AI ฉากที่ ${i + 1}/${scenes.length}...`,
+        statusText: `กำลังสร้างเสียงพากย์ธรรมชาติ ฉากที่ ${i + 1}/${scenes.length}...`,
       });
-      const buf = await fetchVoiceoverBuffer(audioCtx, line);
-      if (buf) {
-        voiceBuffers[i] = buf;
+      const res = await fetchAIVoiceoverAudioBuffer(audioCtx, line, {
+        voicePreset,
+        geminiKey,
+      });
+      if (res.buffer) {
+        voiceBuffers[i] = res.buffer;
         hasVoiceover = true;
       }
     }
+  }
+
+  // Auto-sync each scene's duration so natural narration never gets cut off mid-sentence
+  const effectiveDurations = scenes.map((sc, idx) => {
+    const baseDur = Math.max(1, sc.durationSec);
+    const voiceBuf = voiceBuffers[idx];
+    if (voiceBuf && voiceBuf.duration > 0) {
+      return Math.max(baseDur, Math.ceil(voiceBuf.duration + 0.8));
+    }
+    return baseDur;
+  });
+
+  const totalDuration = effectiveDurations.reduce((sum, d) => sum + d, 0);
+  const startTimes: number[] = [];
+  let cursor = 0;
+  for (const dur of effectiveDurations) {
+    startTimes.push(cursor);
+    cursor += dur;
   }
 
   const { mimeType, extension } = pickSupportedVideoMimeType();
@@ -368,11 +353,11 @@ export async function renderStoryboardToVideo(
 
   recorder.start(250);
 
-  // Schedule audible cinema piano/pad score & voiceovers synced to recording start
+  // Schedule audible cinema piano/pad score (ducked gently under voice) & natural voiceovers
   if (audioCtx && audioStreamDest) {
     const audioStart = audioCtx.currentTime + 0.05;
     if (includeAmbientAudio) {
-      scheduleCinemaScore(audioCtx, audioStreamDest, totalDuration, hasVoiceover ? 0.2 : 0.34);
+      scheduleCinemaScore(audioCtx, audioStreamDest, totalDuration, hasVoiceover ? 0.16 : 0.34);
       hasMusic = true;
     }
 
@@ -381,11 +366,11 @@ export async function renderStoryboardToVideo(
         if (!buf || !audioCtx || !audioStreamDest) return;
         const src = audioCtx.createBufferSource();
         const vGain = audioCtx.createGain();
-        vGain.gain.value = 1.0;
+        vGain.gain.value = 1.05;
         src.buffer = buf;
         src.connect(vGain);
         vGain.connect(audioStreamDest);
-        src.start(audioStart + startTimes[idx] + 0.2);
+        src.start(audioStart + startTimes[idx] + 0.25);
       });
     }
   }
@@ -414,7 +399,7 @@ export async function renderStoryboardToVideo(
 
         const scene = scenes[idx];
         const sceneStart = startTimes[idx];
-        const sceneDur = Math.max(1, scene.durationSec);
+        const sceneDur = effectiveDurations[idx];
         const sceneElapsed = elapsed - sceneStart;
         const sceneProgress = Math.max(0, Math.min(1, sceneElapsed / sceneDur));
 
@@ -462,7 +447,7 @@ export async function renderStoryboardToVideo(
           drawSubtitleBox(ctx, subText, width, height);
         }
 
-        const percent = Math.min(99, 15 + Math.round((elapsed / totalDuration) * 84));
+        const percent = Math.min(99, 18 + Math.round((elapsed / totalDuration) * 81));
         onProgress?.({
           percent,
           sceneIndex: idx,
