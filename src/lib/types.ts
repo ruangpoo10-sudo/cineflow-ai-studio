@@ -48,6 +48,7 @@ export interface Scene {
   title: string;
   action: string;
   dialogue: string;
+  voicePrompt?: string;
   soundCue: string;
   visualPrompt: string;
   shotType: ShotType;
@@ -69,6 +70,7 @@ export interface Project {
   aspectRatio: AspectRatio;
   fps: FrameRate;
   visualStyle: VisualStyle;
+  voiceStylePrompt?: string;
   scriptContent: string;
   scenes: Scene[];
   updatedAt: string;

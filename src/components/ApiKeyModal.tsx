@@ -25,6 +25,7 @@ interface ConnectionStatus {
   geminiOk: boolean;
   geminiModel?: string;
   geminiError?: string;
+  ttsModels?: string[];
 }
 
 export function ApiKeyModal({
@@ -138,8 +139,18 @@ export function ApiKeyModal({
                     <div>
                       <div className="font-semibold">เชื่อมต่อ Gemini AI สำเร็จ!</div>
                       <div className="opacity-85 mt-0.5">
-                        พร้อมเขียนบทตามไอเดียจริงด้วยโมเดล{" "}
+                        โมเดลเขียนบท:{" "}
                         <code className="font-mono">{status.geminiModel}</code>
+                      </div>
+                      <div className="opacity-85 mt-0.5">
+                        โมเดลเสียงพากย์ TTS:{" "}
+                        {status.ttsModels && status.ttsModels.length > 0 ? (
+                          <code className="font-mono">
+                            {status.ttsModels.slice(0, 2).join(", ")}
+                          </code>
+                        ) : (
+                          <span>กำลังลองใช้ gemini-3.8-flash-tts อัตโนมัติ</span>
+                        )}
                       </div>
                     </div>
                   </div>

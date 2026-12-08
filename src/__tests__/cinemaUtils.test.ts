@@ -16,8 +16,12 @@ import {
   generateSceneImageWithAI,
 } from "@/lib/aiEngine";
 import { getVideoDimensions } from "@/lib/videoRenderer";
-import { extractSpokenLine, pcm16ToWavBuffer } from "@/lib/audioEngine";
-import { getVoicePresetConfig, VOICE_PRESET_OPTIONS } from "@/lib/thaiLabels";
+import { extractSpokenLine, isRiffWavBytes, pcm16ToWavBuffer } from "@/lib/audioEngine";
+import {
+  getVoicePresetConfig,
+  VOICE_EMOTION_CHIPS,
+  VOICE_PRESET_OPTIONS,
+} from "@/lib/thaiLabels";
 
 describe("cinemaUtils", () => {
   it("formats SMPTE timecode accurately across frame rates", () => {
@@ -179,5 +183,17 @@ describe("audioEngine", () => {
       expect(cfg.stylePrompt.length).toBeGreaterThan(20);
     }
     expect(getVoicePresetConfig(undefined).id).toBe("horror-deep");
+  });
+
+  it("detects RIFF WAV headers vs raw PCM bytes and provides emotion voice chips", () => {
+    const rawPcm = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(isRiffWavBytes(rawPcm)).toBe(false);
+    const wrappedWav = new Uint8Array(pcm16ToWavBuffer(rawPcm, 24000));
+    expect(isRiffWavBytes(wrappedWav)).toBe(true);
+    expect(VOICE_EMOTION_CHIPS.length).toBeGreaterThanOrEqual(6);
+    for (const chip of VOICE_EMOTION_CHIPS) {
+      expect(chip.label.length).toBeGreaterThan(2);
+      expect(chip.prompt.length).toBeGreaterThan(10);
+    }
   });
 });

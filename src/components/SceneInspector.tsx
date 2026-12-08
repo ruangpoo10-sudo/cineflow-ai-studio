@@ -33,12 +33,14 @@ import {
   CAMERA_MOVE_LABELS,
   SCENE_STATUS_LABELS,
   SHOT_TYPE_LABELS,
+  VOICE_EMOTION_CHIPS,
 } from "@/lib/thaiLabels";
 
 interface SceneInspectorProps {
   scene: Scene | null;
   visualStyle: VisualStyle;
   voicePreset?: VoicePresetId;
+  projectVoiceStylePrompt?: string;
   geminiKey?: string;
   isGeneratingImage: boolean;
   isOpenMobile: boolean;
@@ -85,6 +87,7 @@ export function SceneInspector({
   scene,
   visualStyle,
   voicePreset = "horror-deep",
+  projectVoiceStylePrompt,
   geminiKey,
   isGeneratingImage,
   isOpenMobile,
@@ -98,6 +101,7 @@ export function SceneInspector({
   const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
   const [directorNote, setDirectorNote] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedVoicePrompt, setCopiedVoicePrompt] = useState(false);
 
   const wrapperClass = isOpenMobile
     ? "fixed inset-0 z-50 bg-[#101216] flex flex-col overflow-y-auto xl:static xl:z-auto xl:w-[380px] xl:shrink-0 xl:border-l xl:border-white/8"
@@ -425,11 +429,19 @@ export function SceneInspector({
                   if (!text.trim()) return;
                   setIsPreviewingVoice(true);
                   try {
+                    const combinedVoicePrompt = [
+                      scene.voicePrompt?.trim(),
+                      projectVoiceStylePrompt?.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+
                     const ctx = createAudioContext();
                     if (ctx) {
                       if (ctx.state === "suspended") await ctx.resume();
                       const res = await fetchAIVoiceoverAudioBuffer(ctx, text, {
                         voicePreset,
+                        voicePrompt: combinedVoicePrompt || undefined,
                         geminiKey,
                       });
                       if (res.buffer) {
@@ -438,10 +450,19 @@ export function SceneInspector({
                         src.connect(ctx.destination);
                         src.onended = () => ctx.close().catch(() => {});
                         src.start();
-                        onNotify("กำลังเล่นเสียงพากย์ธรรมชาติ (Gemini AI)");
+                        onNotify(
+                          `กำลังเล่นเสียงพากย์ธรรมชาติ (${res.model || "Gemini AI"})`
+                        );
                         return;
                       }
                       ctx.close().catch(() => {});
+                      speakLineInBrowser(text);
+                      onNotify(
+                        res.error
+                          ? `เสียง Gemini TTS ไม่พร้อม (${res.error}) — ใช้เสียงเครื่องแทน`
+                          : "กำลังเล่นเสียงพากย์สำรองของเครื่อง"
+                      );
+                      return;
                     }
                     speakLineInBrowser(text);
                     onNotify("กำลังเล่นเสียงพากย์สำรองของเครื่อง");
@@ -466,6 +487,68 @@ export function SceneInspector({
               placeholder="พิมพ์คำพูดหรือข้อความซับไตเติลของฉากนี้..."
               className="w-full p-2.5 rounded-lg bg-[#161920] border border-white/10 text-xs text-[#f3f2ec] placeholder:text-[#555966] leading-relaxed focus:outline-none focus:border-[#e5a93c]/60 resize-none"
             />
+          </div>
+
+          {/* Dedicated Voice Direction Prompt (พรอมต์กำกับอารมณ์เสียงพากย์) */}
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#e5a93c] flex items-center gap-1">
+                <Sparkles className="w-3 h-3" />
+                <span>พรอมต์กำกับอารมณ์เสียงพากย์ (Voice Prompt)</span>
+              </span>
+              {scene.voicePrompt?.trim() && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(scene.voicePrompt || "");
+                      setCopiedVoicePrompt(true);
+                      setTimeout(() => setCopiedVoicePrompt(false), 1600);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="text-[10px] text-[#9fa3ad] hover:text-[#f3f2ec] flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedVoicePrompt ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#34c77b]" />
+                      <span className="text-[#34c77b]">คัดลอกแล้ว</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>คัดลอก</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            <textarea
+              rows={2}
+              value={scene.voicePrompt || ""}
+              onChange={(e) => onUpdateScene(scene.id, { voicePrompt: e.target.value })}
+              placeholder="เช่น กระซิบแผ่วๆ เสียงสั่นเครือ เว้นวรรคชวนลุ้นตอนจบประโยค..."
+              className="w-full p-2.5 rounded-lg bg-[#0d1016] border border-[#e5a93c]/25 text-xs text-[#f3f2ec] placeholder:text-[#555966] leading-relaxed focus:outline-none focus:border-[#e5a93c]/70 resize-none"
+            />
+
+            <div className="flex flex-wrap gap-1.5">
+              {VOICE_EMOTION_CHIPS.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => onUpdateScene(scene.id, { voicePrompt: chip.prompt })}
+                  className={`px-2 py-1 rounded-md text-[10px] border transition-colors cursor-pointer ${
+                    scene.voicePrompt === chip.prompt
+                      ? "bg-[#e5a93c]/20 border-[#e5a93c]/60 text-[#f2bc57]"
+                      : "bg-[#161920] border-white/10 text-[#b4b8c3] hover:text-[#f3f2ec] hover:border-white/20"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

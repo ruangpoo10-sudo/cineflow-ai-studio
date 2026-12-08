@@ -34,12 +34,10 @@ const IMAGE_MODEL_CHAIN = [
 ];
 
 const TTS_MODEL_CHAIN = [
-  "gemini-2.5-flash-preview-tts",
-  "gemini-3.1-flash-tts-preview",
-  "gemini-3.8-flash-lite-tts",
   "gemini-3.8-flash-tts",
+  "gemini-3.8-flash-lite-tts",
   "gemini-2.5-flash-tts",
-  "gemini-2.5-flash-lite-preview-tts",
+  "gemini-2.5-flash-preview-tts",
 ];
 
 const HF_IMAGE_BASE = "https://router.huggingface.co/hf-inference/models";
@@ -229,14 +227,19 @@ export async function testAIConnection(options?: {
   geminiOk: boolean;
   geminiModel?: string;
   geminiError?: string;
+  ttsModels?: string[];
 }> {
   const hasEnvGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasEnvHfToken = Boolean(process.env.HF_TOKEN?.trim());
+  const effectiveKey = options?.geminiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
 
-  const testResult = await callGeminiJson<{ ok: boolean }>(
-    'Respond with strictly this JSON: {"ok": true}',
-    options?.geminiKey
-  );
+  const [testResult, ttsModels] = await Promise.all([
+    callGeminiJson<{ ok: boolean }>(
+      'Respond with strictly this JSON: {"ok": true}',
+      options?.geminiKey
+    ),
+    effectiveKey ? discoverGeminiTtsModels(effectiveKey) : Promise.resolve([]),
+  ]);
 
   return {
     hasEnvGeminiKey,
@@ -244,6 +247,7 @@ export async function testAIConnection(options?: {
     geminiOk: Boolean(testResult.data?.ok),
     geminiModel: testResult.model,
     geminiError: testResult.data?.ok ? undefined : testResult.error,
+    ttsModels,
   };
 }
 
@@ -508,46 +512,138 @@ async function discoverGeminiTtsModels(apiKey: string): Promise<string[]> {
 
 export async function generateVoiceoverWithAI(
   text: string,
-  options?: { voicePreset?: VoicePresetId; overrideApiKey?: string }
+  options?: {
+    voicePreset?: VoicePresetId;
+    voicePrompt?: string;
+    overrideApiKey?: string;
+  }
 ): Promise<AIVoiceoverResponse> {
   const apiKey = options?.overrideApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return { error: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY" };
   }
 
+  const cleanText = text.trim();
   const preset = getVoicePresetConfig(options?.voicePreset);
-  const promptedText = `${preset.stylePrompt}\n\n"${text.trim()}"`;
+  const customStyle = options?.voicePrompt?.trim();
+  const finalStyle = customStyle
+    ? `${customStyle} (${preset.stylePrompt})`
+    : preset.stylePrompt;
+
+  const hasThai = /[\u0E00-\u0E7F]/.test(cleanText);
+  const languageCode = hasThai ? "th-TH" : "en-US";
 
   let lastStatus = 0;
+  let lastMessage = "";
 
   const tryModels = async (models: string[]): Promise<AIVoiceoverResponse | null> => {
     for (const model of models) {
-      const payloads = [
-        {
-          contents: [{ role: "user", parts: [{ text: promptedText }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: preset.geminiVoice,
+      const isGemini38 = model.includes("3.8");
+
+      const payloads: Record<string, unknown>[] = isGemini38
+        ? [
+            // Official Gemini 3.8 TTS schema: verbatim transcript in text, emotion/delivery in speechMetadata.style
+            {
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: cleanText,
+                      speechMetadata: {
+                        style: finalStyle,
+                      },
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  languageCode,
+                  voiceConfig: {
+                    voice: preset.geminiVoice,
+                  },
                 },
               },
             },
-          },
-        },
-        {
-          contents: [{ role: "user", parts: [{ text: text.trim() }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                voice: preset.geminiVoice,
+            // Alternate Gemini 3.8 REST shape using prebuiltVoiceConfig + speechMetadata
+            {
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: cleanText,
+                      speechMetadata: {
+                        style: finalStyle,
+                      },
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: preset.geminiVoice,
+                    },
+                  },
+                },
               },
             },
-          },
-        },
-      ];
+            // Clean fallback without speechMetadata if an endpoint rejects the metadata field
+            {
+              contents: [{ role: "user", parts: [{ text: cleanText }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    voice: preset.geminiVoice,
+                  },
+                },
+              },
+            },
+          ]
+        : [
+            // Gemini 2.5 / 3.1 TTS structured director prompt (prevents reading instructions aloud)
+            {
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: `### DIRECTOR'S NOTES\nStyle: ${finalStyle}\nLanguage: ${languageCode}\n\n#### TRANSCRIPT\n${cleanText}`,
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: preset.geminiVoice,
+                    },
+                  },
+                },
+              },
+            },
+            {
+              contents: [{ role: "user", parts: [{ text: cleanText }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: preset.geminiVoice,
+                    },
+                  },
+                },
+              },
+            },
+          ];
 
       for (const body of payloads) {
         try {
@@ -563,6 +659,15 @@ export async function generateVoiceoverWithAI(
 
           if (!response.ok) {
             lastStatus = response.status;
+            try {
+              const errJson = (await response.json()) as {
+                error?: { message?: string; status?: string };
+              };
+              lastMessage =
+                errJson?.error?.message || errJson?.error?.status || `HTTP ${response.status}`;
+            } catch {
+              lastMessage = `HTTP ${response.status}`;
+            }
             if (response.status === 400) continue;
             break;
           }
@@ -575,11 +680,12 @@ export async function generateVoiceoverWithAI(
           if (audioPart?.inlineData?.data) {
             return {
               audioBase64: audioPart.inlineData.data,
-              mimeType: audioPart.inlineData.mimeType || "audio/L16;rate=24000",
+              mimeType: audioPart.inlineData.mimeType || (isGemini38 ? "audio/wav" : "audio/L16;rate=24000"),
               model,
             };
           }
-        } catch {
+        } catch (err) {
+          lastMessage = err instanceof Error ? err.message : "timeout";
           continue;
         }
       }
@@ -600,8 +706,10 @@ export async function generateVoiceoverWithAI(
   return {
     error:
       lastStatus === 429
-        ? "โควตาเสียงพากย์ Gemini TTS เต็มชั่วคราว (ใช้เสียงเครื่องสำรองแทน)"
-        : "โมเดลเสียงพากย์ AI ยังไม่พร้อมใช้งานสำหรับคีย์นี้",
+        ? `โควตาเสียงพากย์ Gemini TTS เต็มชั่วคราว (429)${lastMessage ? `: ${lastMessage}` : ""}`
+        : lastStatus
+          ? `เรียก Gemini TTS ไม่สำเร็จ (${lastStatus}): ${lastMessage}`
+          : `โมเดลเสียงพากย์ Gemini TTS ไม่ตอบสนอง (${lastMessage || "ไม่พบโมเดล TTS ในคีย์นี้"})`,
   };
 }
 
@@ -630,8 +738,9 @@ export async function generateAIScript(
    - ช่วงที่ 4 (จุดพีค / หักมุม): จุดที่ตึงเครียดหรือพีคที่สุดของเรื่อง เฉลยความจริงหรือเหตุการณ์ชวนลุ้นอย่างชัดเจน
    - ช่วงที่ 5 (บทสรุป): ปิดเรื่องให้เคลียร์ปมทั้งหมด ทิ้งข้อคิดหรือความรู้สึกขนลุก/ประทับใจไว้ในฉากสุดท้าย
 2. ช่อง "dialogue" ให้เขียนเป็น **บทพากย์เล่าเรื่องภาษาไทยที่พูดเป็นธรรมชาติ เหมือนนักเล่าเรื่องมืออาชีพกำลังเล่าให้คนดูฟังต่อเนื่องกันจากฉาก 1 ถึงฉาก ${safeCount}** ความยาวฉากละประมาณ 2-3 ประโยค (อ่านออกเสียงได้ประมาณ ${avgSec} วินาทีพอดี) ไม่ต้องใส่ชื่อตัวละครนำหน้าถ้าเป็นผู้บรรยายเล่าเรื่อง
-3. ช่อง "durationSec" ของทุกฉากรวมกันต้องได้ประมาณ ${targetSec} วินาที (ฉากละ ${Math.max(7, avgSec - 2)}-${Math.min(14, avgSec + 2)} วินาที)
-4. ช่อง "visualPrompt" เขียนเป็นภาษาอังกฤษละเอียดระดับภาพยนตร์ เพื่อให้ AI สร้างภาพได้สวยตรงกับเนื้อหาในฉากนั้นๆ และคงลักษณะตัวละครหลักให้สอดคล้องกันทุกฉาก
+3. ช่อง "voicePrompt" ให้เขียนเป็น **พรอมต์กำกับอารมณ์เสียงพากย์เฉพาะฉากนี้** (ภาษาไทยสั้นกระชับ 1 ประโยค) บอกอารมณ์ น้ำเสียง จังหวะ และวิธีเน้นคำของฉากนั้นให้ต่างกันตามกราฟอารมณ์ของเรื่อง เช่น "กระซิบช้าๆ เสียงต่ำลึกลับ เว้นวรรคชวนสงสัย" หรือ "เสียงสั่นเครือ ตกใจสุดขีด เร่งจังหวะแล้วหยุดนิ่งก่อนเฉลย"
+4. ช่อง "durationSec" ของทุกฉากรวมกันต้องได้ประมาณ ${targetSec} วินาที (ฉากละ ${Math.max(7, avgSec - 2)}-${Math.min(14, avgSec + 2)} วินาที)
+5. ช่อง "visualPrompt" เขียนเป็นภาษาอังกฤษละเอียดระดับภาพยนตร์ เพื่อให้ AI สร้างภาพได้สวยตรงกับเนื้อหาในฉากนั้นๆ และคงลักษณะตัวละครหลักให้สอดคล้องกันทุกฉาก
 
 ตอบกลับเป็น JSON ที่ถูกต้องเท่านั้นตามรูปแบบนี้:
 {
@@ -644,6 +753,7 @@ export async function generateAIScript(
       "title": "ชื่อฉากสั้นๆ ภาษาไทย",
       "action": "คำอธิบายภาพและเหตุการณ์ที่เกิดขึ้นในฉากนี้ 2 ประโยคชัดเจน",
       "dialogue": "บทพากย์เล่าเรื่องหรือคำพูดภาษาไทยที่เป็นธรรมชาติ ต่อเนื่องกับฉากก่อนหน้า 2-3 ประโยค",
+      "voicePrompt": "พรอมต์กำกับอารมณ์เสียงพากย์เฉพาะฉากนี้ เช่น เสียงทุ้มต่ำ เนิบช้า ลึกลับ เว้นวรรคชวนลุ้น",
       "soundCue": "เสียงประกอบและดนตรีที่เหมาะกับฉากนี้ (ภาษาไทย)",
       "visualPrompt": "Detailed English cinematic storyboard prompt matching ${req.visualStyle}, consistent character appearance, no text",
       "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",
@@ -663,8 +773,9 @@ Genre: ${req.genre} | Visual Style: ${req.visualStyle}.
 CRITICAL STORYTELLING RULES:
 1. Build one seamless, easy-to-follow 5-act story across all ${safeCount} scenes (Hook -> Setup with consistent named protagonist -> Escalating cause-and-effect events -> Clear Climax/Reveal -> Satisfying Ending). Every scene MUST directly continue from the previous scene.
 2. In "dialogue", write natural continuous voiceover narration or spoken dialogue (~2-3 vivid sentences, ~${avgSec}s of spoken delivery per scene) that flows seamlessly from Scene 1 to Scene ${safeCount}.
-3. Total "durationSec" across all scenes must equal approximately ${targetSec} seconds.
-4. Keep character appearance consistent in every "visualPrompt".
+3. In "voicePrompt", write a vivid 1-sentence voice-acting direction tailored to that exact scene's emotion, pacing, and tone (e.g., "low mysterious whisper, unhurried pace with a suspenseful pause").
+4. Total "durationSec" across all scenes must equal approximately ${targetSec} seconds.
+5. Keep character appearance consistent in every "visualPrompt".
 
 Return ONLY valid JSON:
 {
@@ -677,6 +788,7 @@ Return ONLY valid JSON:
       "title": "Short scene title",
       "action": "Clear 2-sentence visual description",
       "dialogue": "Natural continuous narration/dialogue for this ~${avgSec}s beat",
+      "voicePrompt": "Specific emotional voice-acting direction for this scene",
       "soundCue": "Specific ambient and score cue",
       "visualPrompt": "Detailed English cinematic prompt matching ${req.visualStyle}, no text",
       "shotType": "Establishing | Wide | Medium | Medium Close-Up | Close-Up | Extreme Close-Up | Over-the-Shoulder | POV | Aerial",

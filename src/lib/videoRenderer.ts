@@ -15,6 +15,7 @@ export interface VideoRenderOptions {
   includeAmbientAudio: boolean;
   includeVoiceover?: boolean;
   voicePreset?: VoicePresetId;
+  voiceStylePrompt?: string;
   geminiKey?: string;
   audioCtx?: AudioContext | null;
   canvas: HTMLCanvasElement;
@@ -35,6 +36,8 @@ export interface VideoRenderResult {
   durationSec: number;
   hasVoiceover: boolean;
   hasMusic: boolean;
+  voiceModel?: string;
+  voiceError?: string;
 }
 
 export function getVideoDimensions(
@@ -229,6 +232,7 @@ export async function renderStoryboardToVideo(
     includeAmbientAudio,
     includeVoiceover = false,
     voicePreset = "horror-deep",
+    voiceStylePrompt,
     geminiKey,
     audioCtx: providedCtx,
     canvas,
@@ -271,6 +275,8 @@ export async function renderStoryboardToVideo(
   let audioStreamDest: MediaStreamAudioDestinationNode | null = null;
   let hasVoiceover = false;
   let hasMusic = false;
+  let voiceModel: string | undefined;
+  let voiceError: string | undefined;
 
   if (includeAmbientAudio || includeVoiceover) {
     audioCtx = providedCtx ?? createAudioContext();
@@ -283,7 +289,7 @@ export async function renderStoryboardToVideo(
     }
   }
 
-  // Natural Gemini AI Voiceover synthesis per scene (cached!)
+  // Natural Gemini 3.8 AI Voiceover synthesis per scene (cached!)
   const voiceBuffers: Array<AudioBuffer | null> = scenes.map(() => null);
   if (includeVoiceover && audioCtx) {
     for (let i = 0; i < scenes.length; i++) {
@@ -296,23 +302,30 @@ export async function renderStoryboardToVideo(
         totalScenes: scenes.length,
         statusText: `กำลังสร้างเสียงพากย์ธรรมชาติ ฉากที่ ${i + 1}/${scenes.length}...`,
       });
+      const combinedPrompt = [scenes[i].voicePrompt?.trim(), voiceStylePrompt?.trim()]
+        .filter(Boolean)
+        .join(" · ");
       const res = await fetchAIVoiceoverAudioBuffer(audioCtx, line, {
         voicePreset,
+        voicePrompt: combinedPrompt || undefined,
         geminiKey,
       });
       if (res.buffer) {
         voiceBuffers[i] = res.buffer;
         hasVoiceover = true;
+        if (!voiceModel && res.model) voiceModel = res.model;
+      } else if (res.error) {
+        voiceError = res.error;
       }
     }
   }
 
-  // Auto-sync each scene's duration so natural narration never gets cut off mid-sentence
+  // Auto-sync each scene's duration so narration NEVER cuts off mid-sentence (0.25s lead-in + 0.85s natural pause)
   const effectiveDurations = scenes.map((sc, idx) => {
     const baseDur = Math.max(1, sc.durationSec);
     const voiceBuf = voiceBuffers[idx];
     if (voiceBuf && voiceBuf.duration > 0) {
-      return Math.max(baseDur, Math.ceil(voiceBuf.duration + 0.8));
+      return Math.max(baseDur, Math.ceil((voiceBuf.duration + 1.1) * 10) / 10);
     }
     return baseDur;
   });
@@ -366,7 +379,7 @@ export async function renderStoryboardToVideo(
         if (!buf || !audioCtx || !audioStreamDest) return;
         const src = audioCtx.createBufferSource();
         const vGain = audioCtx.createGain();
-        vGain.gain.value = 1.05;
+        vGain.gain.value = 1.08;
         src.buffer = buf;
         src.connect(vGain);
         vGain.connect(audioStreamDest);
@@ -443,7 +456,12 @@ export async function renderStoryboardToVideo(
         ctx.fillRect(0, 0, width, height);
 
         if (includeSubtitles) {
-          const subText = getTimedSubtitleChunk(scene.dialogue || scene.title, sceneProgress);
+          const voiceBuf = voiceBuffers[idx];
+          const subProgress =
+            voiceBuf && voiceBuf.duration > 0
+              ? Math.max(0, Math.min(1, (sceneElapsed - 0.25) / voiceBuf.duration))
+              : sceneProgress;
+          const subText = getTimedSubtitleChunk(scene.dialogue || scene.title, subProgress);
           drawSubtitleBox(ctx, subText, width, height);
         }
 
@@ -487,5 +505,7 @@ export async function renderStoryboardToVideo(
     durationSec: totalDuration,
     hasVoiceover,
     hasMusic,
+    voiceModel,
+    voiceError: hasVoiceover ? undefined : voiceError,
   };
 }

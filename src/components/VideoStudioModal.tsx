@@ -16,7 +16,11 @@ import {
 } from "lucide-react";
 import { Project, VoicePresetId } from "@/lib/types";
 import { formatDurationShort, getAspectCss, getTotalDuration } from "@/lib/cinemaUtils";
-import { ASPECT_RATIO_LABELS, VOICE_PRESET_OPTIONS } from "@/lib/thaiLabels";
+import {
+  ASPECT_RATIO_LABELS,
+  VOICE_EMOTION_CHIPS,
+  VOICE_PRESET_OPTIONS,
+} from "@/lib/thaiLabels";
 import { createAudioContext } from "@/lib/audioEngine";
 import { renderStoryboardToVideo, VideoRenderResult } from "@/lib/videoRenderer";
 
@@ -27,6 +31,7 @@ interface VideoStudioModalProps {
   voicePreset: VoicePresetId;
   geminiKey?: string;
   onVoicePresetChange: (preset: VoicePresetId) => void;
+  onUpdateVoiceStylePrompt?: (prompt: string) => void;
   onClose: () => void;
   onOpenQuickPreview: () => void;
 }
@@ -38,6 +43,7 @@ export function VideoStudioModal({
   voicePreset,
   geminiKey,
   onVoicePresetChange,
+  onUpdateVoiceStylePrompt,
   onClose,
   onOpenQuickPreview,
 }: VideoStudioModalProps) {
@@ -47,6 +53,7 @@ export function VideoStudioModal({
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
   const [includeAmbientAudio, setIncludeAmbientAudio] = useState(true);
   const [includeVoiceover, setIncludeVoiceover] = useState(true);
+  const [voiceStylePrompt, setVoiceStylePrompt] = useState(project.voiceStylePrompt || "");
 
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, statusText: "" });
@@ -105,6 +112,7 @@ export function VideoStudioModal({
         includeAmbientAudio,
         includeVoiceover,
         voicePreset,
+        voiceStylePrompt,
         geminiKey,
         audioCtx: unlockedAudioCtx,
         canvas: canvasRef.current,
@@ -338,25 +346,64 @@ export function VideoStudioModal({
                 </div>
 
                 {includeVoiceover && (
-                  <label className="block pt-1">
-                    <span className="text-[10px] text-[#8e929e] block mb-1">
-                      โทนเสียงนักพากย์ AI (ธรรมชาติ)
-                    </span>
-                    <select
-                      aria-label="เลือกโทนเสียงนักพากย์ AI"
-                      value={voicePreset}
-                      onChange={(e) =>
-                        onVoicePresetChange(e.target.value as VoicePresetId)
-                      }
-                      className="w-full h-8 px-2 rounded-lg bg-[#11141a] border border-white/10 text-xs text-[#f3f2ec]"
-                    >
-                      {VOICE_PRESET_OPTIONS.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.label}
-                        </option>
+                  <div className="pt-1 space-y-2">
+                    <label className="block">
+                      <span className="text-[10px] text-[#8e929e] block mb-1">
+                        โทนเสียงนักพากย์ AI (ธรรมชาติ)
+                      </span>
+                      <select
+                        aria-label="เลือกโทนเสียงนักพากย์ AI"
+                        value={voicePreset}
+                        onChange={(e) =>
+                          onVoicePresetChange(e.target.value as VoicePresetId)
+                        }
+                        className="w-full h-8 px-2 rounded-lg bg-[#11141a] border border-white/10 text-xs text-[#f3f2ec]"
+                      >
+                        {VOICE_PRESET_OPTIONS.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="text-[10px] text-[#e5a93c] block mb-1">
+                        พรอมต์กำกับอารมณ์เสียงพากย์รวม (ใช้เสริมกับพรอมต์รายฉาก)
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={voiceStylePrompt}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setVoiceStylePrompt(val);
+                          onUpdateVoiceStylePrompt?.(val);
+                        }}
+                        placeholder="เช่น เล่าด้วยน้ำเสียงลุ้นระทึก กระซิบเบาๆ ช้าลงตรงจุดพีค มีอารมณ์ตามเนื้อเรื่อง..."
+                        className="w-full p-2 rounded-lg bg-[#11141a] border border-[#e5a93c]/25 text-[11px] text-[#f3f2ec] placeholder:text-[#5c606d] leading-relaxed focus:outline-none focus:border-[#e5a93c]/65 resize-none"
+                      />
+                    </label>
+
+                    <div className="flex flex-wrap gap-1">
+                      {VOICE_EMOTION_CHIPS.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          onClick={() => {
+                            setVoiceStylePrompt(chip.prompt);
+                            onUpdateVoiceStylePrompt?.(chip.prompt);
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors ${
+                            voiceStylePrompt === chip.prompt
+                              ? "bg-[#e5a93c]/20 border-[#e5a93c]/60 text-[#f2bc57]"
+                              : "bg-[#11141a] border-white/10 text-[#a5a9b5] hover:text-white"
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
                       ))}
-                    </select>
-                  </label>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
@@ -368,6 +415,12 @@ export function VideoStudioModal({
             </div>
           )}
 
+          {result?.voiceError && includeVoiceover && (
+            <div className="p-2.5 rounded-lg bg-[#e05a5a]/12 border border-[#e05a5a]/30 text-[11px] text-[#f2b1b1]">
+              หมายเหตุ: สร้างเสียงพากย์ Gemini TTS ไม่สำเร็จ ({result.voiceError}) — วิดีโอนี้จึงมีเฉพาะดนตรีและซับไตเติล
+            </div>
+          )}
+
           {/* Action Bar */}
           <div className="pt-2 border-t border-white/8 flex flex-wrap items-center justify-between gap-3">
             <div className="text-[11px] text-[#8e929e]">
@@ -376,13 +429,13 @@ export function VideoStudioModal({
                   <CheckCircle2 className="w-4 h-4" />
                   เสร็จแล้ว (.{result.extension.toUpperCase()})
                   {result.hasVoiceover
-                    ? " · มีเสียงพากย์ AI + ดนตรี"
+                    ? ` · มีเสียงพากย์ธรรมชาติ (${result.voiceModel || "Gemini AI"}) + ดนตรี`
                     : result.hasMusic
                       ? " · มีดนตรีประกอบแล้ว (เปิดเสียงมือถือเพื่อฟัง)"
                       : ""}
                 </span>
               ) : (
-                <span>เปิดเสียงมือถือไว้ด้วยนะครับ เพื่อฟังดนตรีและเสียงพากย์</span>
+                <span>ระบบจะปรับความยาวแต่ละฉากให้อัตโนมัติเพื่อให้พูดจบครบทุกประโยค</span>
               )}
             </div>
 

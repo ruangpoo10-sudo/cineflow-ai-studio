@@ -427,6 +427,7 @@ export default function CineFlowStudioPage() {
               scene={selectedScene}
               visualStyle={activeProject.visualStyle}
               voicePreset={voicePreset}
+              projectVoiceStylePrompt={activeProject.voiceStylePrompt}
               geminiKey={geminiKey}
               isGeneratingImage={
                 selectedScene ? generatingImageSceneIds.includes(selectedScene.id) : false
@@ -530,6 +531,9 @@ export default function CineFlowStudioPage() {
           voicePreset={voicePreset}
           geminiKey={geminiKey}
           onVoicePresetChange={setVoicePreset}
+          onUpdateVoiceStylePrompt={(prompt) =>
+            updateActiveProject((proj) => ({ ...proj, voiceStylePrompt: prompt }))
+          }
           onClose={() => setIsVideoStudioOpen(false)}
           onOpenQuickPreview={() => setAnimaticState({ open: true, startIdx: 0 })}
         />

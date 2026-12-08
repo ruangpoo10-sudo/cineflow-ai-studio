@@ -9,6 +9,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as {
       text?: string;
       voicePreset?: VoicePresetId;
+      voicePrompt?: string;
     };
     const text = body.text?.trim();
     if (!text) {
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
 
     const result = await generateVoiceoverWithAI(text, {
       voicePreset: body.voicePreset,
+      voicePrompt: body.voicePrompt,
       overrideApiKey: headerGeminiKey,
     });
     if (result.audioBase64) {

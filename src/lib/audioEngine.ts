@@ -231,11 +231,33 @@ function pickNaturalBrowserVoice(isThai: boolean): SpeechSynthesisVoice | null {
 
 /**
  * Speaks a Thai/English line aloud using Web Speech API (fallback when AI TTS is unavailable).
+ * Invokes onEnd once playback completes (with a safe timeout guard for mobile Safari).
  */
-export function speakLineInBrowser(text: string): void {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+export function speakLineInBrowser(
+  text: string,
+  options?: { onEnd?: () => void }
+): () => void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    options?.onEnd?.();
+    return () => {};
+  }
   const clean = extractSpokenLine(text);
-  if (!clean) return;
+  if (!clean) {
+    options?.onEnd?.();
+    return () => {};
+  }
+
+  let finished = false;
+  let safetyTimer: number | null = null;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (safetyTimer !== null) {
+      window.clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    options?.onEnd?.();
+  };
 
   try {
     window.speechSynthesis.cancel();
@@ -246,10 +268,25 @@ export function speakLineInBrowser(text: string): void {
     if (voice) utter.voice = voice;
     utter.rate = hasThai ? 0.92 : 0.95;
     utter.pitch = 0.96;
+    utter.onend = finish;
+    utter.onerror = finish;
+
+    // Mobile Safari occasionally drops onend; set a generous fallback guard (~6 chars/sec + 4s)
+    const estimatedMs = Math.max(6000, Math.ceil((clean.length / 6) * 1000) + 4000);
+    safetyTimer = window.setTimeout(finish, estimatedMs);
+
     window.speechSynthesis.speak(utter);
   } catch {
-    // Ignore browser speech synthesis restrictions
+    finish();
   }
+
+  return () => {
+    finished = true;
+    if (safetyTimer !== null) {
+      window.clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+  };
 }
 
 export function stopBrowserSpeech(): void {
@@ -261,28 +298,39 @@ export function stopBrowserSpeech(): void {
   }
 }
 
+export function isRiffWavBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 // F
+  );
+}
+
 // In-memory WAV cache so Preview, Scene Audition, and Video Export share generated AI voiceovers seamlessly
-const voiceWavCache = new Map<string, ArrayBuffer>();
+const voiceWavCache = new Map<string, { wav: ArrayBuffer; model?: string }>();
 
 /**
- * Fetches natural AI voiceover from /api/ai/tts (Gemini TTS), caches the decoded WAV bytes,
+ * Fetches natural AI voiceover from /api/ai/tts (Gemini 3.8 TTS), caches the WAV bytes,
  * and returns a ready-to-play Web Audio AudioBuffer.
  */
 export async function fetchAIVoiceoverAudioBuffer(
   audioCtx: AudioContext,
   text: string,
-  options?: { voicePreset?: string; geminiKey?: string }
+  options?: { voicePreset?: string; voicePrompt?: string; geminiKey?: string }
 ): Promise<{ buffer: AudioBuffer | null; model?: string; error?: string }> {
   const clean = extractSpokenLine(text);
   if (!clean) return { buffer: null };
 
   const preset = options?.voicePreset || "horror-deep";
-  const cacheKey = `${preset}::${clean}`;
-  const cachedWav = voiceWavCache.get(cacheKey);
-  if (cachedWav) {
+  const promptNote = options?.voicePrompt?.trim() || "";
+  const cacheKey = `${preset}::${promptNote}::${clean}`;
+  const cached = voiceWavCache.get(cacheKey);
+  if (cached) {
     try {
-      const buf = await audioCtx.decodeAudioData(cachedWav.slice(0));
-      return { buffer: buf, model: "cached-ai" };
+      const buf = await audioCtx.decodeAudioData(cached.wav.slice(0));
+      return { buffer: buf, model: cached.model || "cached-ai" };
     } catch {
       voiceWavCache.delete(cacheKey);
     }
@@ -297,12 +345,16 @@ export async function fetchAIVoiceoverAudioBuffer(
     const res = await fetch("/api/ai/tts", {
       method: "POST",
       headers,
-      body: JSON.stringify({ text: clean, voicePreset: preset }),
+      body: JSON.stringify({
+        text: clean,
+        voicePreset: preset,
+        voicePrompt: promptNote || undefined,
+      }),
     });
 
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      return { buffer: null, error: errData.error };
+      return { buffer: null, error: errData.error || `HTTP ${res.status}` };
     }
 
     const data = (await res.json()) as {
@@ -310,7 +362,7 @@ export async function fetchAIVoiceoverAudioBuffer(
       mimeType?: string;
       model?: string;
     };
-    if (!data.audioBase64) return { buffer: null };
+    if (!data.audioBase64) return { buffer: null, error: "ไม่ได้รับข้อมูลเสียงจาก Gemini TTS" };
 
     const binary = atob(data.audioBase64);
     const bytes = new Uint8Array(binary.length);
@@ -319,8 +371,10 @@ export async function fetchAIVoiceoverAudioBuffer(
     }
 
     const mime = (data.mimeType || "").toLowerCase();
-    const audioArrayBuffer =
-      mime.includes("pcm") || mime.includes("l16")
+    // Gemini 3.8 returns full RIFF WAV bytes; older models return raw PCM16 (audio/L16)
+    const audioArrayBuffer = isRiffWavBytes(bytes)
+      ? bytes.buffer
+      : mime.includes("pcm") || mime.includes("l16") || mime === ""
         ? pcm16ToWavBuffer(bytes, 24000)
         : bytes.buffer;
 
@@ -329,12 +383,15 @@ export async function fetchAIVoiceoverAudioBuffer(
       const oldestKey = voiceWavCache.keys().next().value;
       if (oldestKey) voiceWavCache.delete(oldestKey);
     }
-    voiceWavCache.set(cacheKey, audioArrayBuffer.slice(0));
+    voiceWavCache.set(cacheKey, { wav: audioArrayBuffer.slice(0), model: data.model });
 
     const decoded = await audioCtx.decodeAudioData(audioArrayBuffer.slice(0));
     return { buffer: decoded, model: data.model };
-  } catch {
-    return { buffer: null };
+  } catch (err) {
+    return {
+      buffer: null,
+      error: err instanceof Error ? err.message : "เชื่อมต่อเสียงพากย์ AI ไม่สำเร็จ",
+    };
   }
 }
 
