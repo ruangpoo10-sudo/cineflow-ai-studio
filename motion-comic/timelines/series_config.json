@@ -1,0 +1,84 @@
+{
+  "series_title": "เครื่องที่ 7 ห้ามใช้หลังตีสอง",
+  "genre": "Dark Comedy / Horror / Mystery / Plot Twist",
+  "style_reference": "@naijong.mp4 / Zhang Dongdong Motion Comic",
+  "video_spec": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "codec": "libx264",
+    "character_brightness": -0.10,
+    "white_vignette": true,
+    "ken_burns_zoom_max": 1.08,
+    "default_voice_speed": 1.2
+  },
+  "characters": {
+    "ton": {
+      "name_th": "ต้น",
+      "role": "อดีตนักบัญชีสายงก หน้าตาย ใส่แว่นกลม เสื้อโปโลสีฟ้าหม่น ถือเครื่องคิดเลข/สมุดบัญชี",
+      "expressions": ["idle", "talking", "calculating", "deadpan", "shocked", "smirk"]
+    },
+    "pek": {
+      "name_th": "พี่เอก",
+      "role": "ผีเครื่องที่ 7 หน้าซีด ขอบตาดำ เสื้อยืดสีเทาเข้มเปื้อนโคลน",
+      "expressions": ["idle", "scary_stare", "crawl", "head_tilt", "sad", "talking"]
+    },
+    "hiachai": {
+      "name_th": "เฮียชัย",
+      "role": "เจ้าของตึกยิ้มหวานมีพิรุธ มีหนวดบางๆ เสื้อคอปกสีน้ำตาลมัสตาร์ด",
+      "expressions": ["smile", "talking", "suspicious", "peeking", "angry", "panicked"]
+    }
+  },
+  "backgrounds": [
+    "bg_01_storefront_night",
+    "bg_02_interior_7machines",
+    "bg_03_counter_cctv",
+    "bg_04_machine7_closeup",
+    "bg_05_back_corridor",
+    "bg_06_back_pit",
+    "bg_07_cctv_alley_4am",
+    "bg_08_interior_morning"
+  ],
+  "episodes": [
+    {
+      "ep": 1,
+      "title": "EP 1: ร้านซักผ้าค่าเช่า 3,000 กับลูกค้าตีสามที่ไม่หยอดเหรียญ",
+      "target_duration_sec": 270,
+      "summary": "ต้นเซ้งร้านซักผ้าค่าเช่าถูกผิดปกติ พบผีเครื่องที่ 7 ออกมาหลอกตอนตีสาม แต่ต้นกลับเปิดบิลเก็บค่าซักผี 480 บาท",
+      "cliffhanger": "เศษกระดาษ 'จบที่บ่อหลังตึก' และกล้องวงจรปิดจับภาพเฮียชัยแอบส่องหน้าร้านตอนตีสี่",
+      "timeline_file": "timelines/ep1_timeline.json"
+    },
+    {
+      "ep": 2,
+      "title": "EP 2: ผีค้างค่าซัก 480 บาท กับคราบโคลนที่ซักยังไงก็ไม่สะอาด",
+      "target_duration_sec": 280,
+      "summary": "ต้นอบรมผีให้ช่วยเฝ้าร้านชดใช้หนี้ 480 บาท และตรวจพบคราบน้ำมันผสมปูนซีเมนต์ผิดปกติ",
+      "cliffhanger": "พบสายไฟพ่วงลึกลับและมือถือเก่าที่ซ่อนอยู่ใต้เครื่องซักผ้าเครื่องที่ 7",
+      "timeline_file": "timelines/ep2_timeline.json"
+    },
+    {
+      "ep": 3,
+      "title": "EP 3: เหตุผลจริงที่เจ้าของเก่า 9 คนวิ่งหนี ไม่ใช่เพราะผี",
+      "target_duration_sec": 285,
+      "summary": "ลูกน้องเฮียชัยบุกร้านตอนตีสองและล็อกฝาเครื่องที่ 7 นาน 90 นาที",
+      "cliffhanger": "เปิดเจอเอกสารบัญชีเถื่อนและรูปถ่าย 'พี่เอก' พยานที่หายตัวไป",
+      "timeline_file": "timelines/ep3_timeline.json"
+    },
+    {
+      "ep": 4,
+      "title": "EP 4: เฮียชัยบุกตัดไฟเที่ยงคืน แต่ลืมไปว่าผมเป็นนักบัญชี",
+      "target_duration_sec": 275,
+      "summary": "ต้นใช้สกิลนักบัญชีปั่นประสาทล่อให้เฮียชัยหลุดปากสารภาพความจริงกลางร้านมืด",
+      "cliffhanger": "เสียงไซเรนเบาๆ และตำรวจนอกเครื่องแบบเดินเข้าร้านพร้อมหลักฐาน",
+      "timeline_file": "timelines/ep4_timeline.json"
+    },
+    {
+      "ep": 5,
+      "title": "EP 5: ปิดบัญชีเครื่องที่ 7 และใบเสร็จใบสุดท้าย",
+      "target_duration_sec": 290,
+      "summary": "เฉลยแผนสำรองหลักฐาน Backup 3 ชุด เฮียชัยถูกจับกุม เช้าวันใหม่สดใส",
+      "cliffhanger": "เหรียญสิบ 48 เหรียญวางเรียงบนเครื่องที่ 7 พร้อมหน้าจอขึ้นคำว่า 'ฟรี 1 รอบ'",
+      "timeline_file": "timelines/ep5_timeline.json"
+    }
+  ]
+}
