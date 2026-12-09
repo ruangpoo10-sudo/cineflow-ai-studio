@@ -1,4 +1,43 @@
-import { AspectRatio, CameraMovement, FrameRate, Project, Scene, ShotType } from "./types";
+import {
+  AspectRatio,
+  CameraMovement,
+  FrameRate,
+  Project,
+  Scene,
+  SceneCharacter,
+  ShotType,
+} from "./types";
+
+/**
+ * Returns the normalized list of characters in a scene (supports both legacy
+ * single-character fields and the multi-character `characters` array).
+ */
+export function getSceneCharacters(scene: Scene): SceneCharacter[] {
+  if (scene.characters && scene.characters.length > 0) {
+    return scene.characters;
+  }
+  if (scene.characterImageUrl) {
+    const xPercent =
+      scene.characterPosition === "left"
+        ? 25
+        : scene.characterPosition === "right"
+          ? 75
+          : 50;
+    return [
+      {
+        id: `${scene.id}-char-0`,
+        name: "ตัวละครหลัก",
+        imageUrl: scene.characterImageUrl,
+        xPercent,
+        yPercent: 8,
+        scalePercent: 56,
+        flipX: false,
+        transition: scene.characterTransition || "pop",
+      },
+    ];
+  }
+  return [];
+}
 
 /**
  * Formats seconds into SMPTE timecode HH:MM:SS:FF.

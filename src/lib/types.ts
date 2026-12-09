@@ -44,6 +44,17 @@ export type SceneStatus = "draft" | "approved" | "locked";
 export type CharacterPosition = "left" | "center" | "right";
 export type CharacterTransition = "pop" | "slide";
 
+export interface SceneCharacter {
+  id: string;
+  name: string;
+  imageUrl: string;
+  xPercent: number;
+  yPercent: number;
+  scalePercent: number;
+  flipX?: boolean;
+  transition?: CharacterTransition;
+}
+
 export interface Scene {
   id: string;
   sceneNumber: number;
@@ -63,6 +74,7 @@ export interface Scene {
   characterImageUrl?: string;
   characterPosition?: CharacterPosition;
   characterTransition?: CharacterTransition;
+  characters?: SceneCharacter[];
   paletteSeed: "amber" | "slate" | "crimson" | "emerald" | "monochrome";
   status: SceneStatus;
 }

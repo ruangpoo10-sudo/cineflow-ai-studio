@@ -23,6 +23,7 @@ import {
   formatTimecode,
   generateConceptBoardDataUri,
   getAspectCss,
+  getSceneCharacters,
   getTimedSubtitleChunk,
 } from "@/lib/cinemaUtils";
 import {
@@ -543,25 +544,23 @@ export function AnimaticPlayer({
             }}
           />
 
-          {/* Motion Comic Character PNG Overlay (-10% brightness + position) */}
-          {activeScene.characterImageUrl && (
+          {/* Motion Comic Character PNG Overlays (-10% brightness + custom scale & position) */}
+          {getSceneCharacters(activeScene).map((ch) => (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              key={`${activeScene.id}-char-${activeScene.characterImageUrl}`}
-              src={activeScene.characterImageUrl}
-              alt="ตัวละคร Motion Comic"
-              className={`absolute bottom-[10%] h-[58%] w-auto object-contain pointer-events-none select-none transition-transform duration-300 ${
-                activeScene.characterPosition === "left"
-                  ? "left-[5%]"
-                  : activeScene.characterPosition === "right"
-                    ? "right-[5%]"
-                    : "left-1/2 -translate-x-1/2"
-              }`}
+              key={`${activeScene.id}-${ch.id}`}
+              src={ch.imageUrl}
+              alt={ch.name}
+              className="absolute w-auto object-contain pointer-events-none select-none transition-transform duration-300"
               style={{
+                height: `${ch.scalePercent}%`,
+                left: `${ch.xPercent}%`,
+                bottom: `${ch.yPercent}%`,
+                transform: `translateX(-50%)${ch.flipX ? " scaleX(-1)" : ""}`,
                 filter: "brightness(0.90) drop-shadow(0 8px 14px rgba(0,0,0,0.45))",
               }}
             />
-          )}
+          ))}
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/35 pointer-events-none" />
 

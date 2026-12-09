@@ -1,5 +1,9 @@
-import { AspectRatio, CameraMovement, Scene, VoicePresetId } from "./types";
-import { generateConceptBoardDataUri, getTimedSubtitleChunk } from "./cinemaUtils";
+import { AspectRatio, CameraMovement, Scene, SceneCharacter, VoicePresetId } from "./types";
+import {
+  generateConceptBoardDataUri,
+  getSceneCharacters,
+  getTimedSubtitleChunk,
+} from "./cinemaUtils";
 import {
   createAudioContext,
   extractSpokenLine,
@@ -160,26 +164,22 @@ function drawCoverImage(
 function drawCharacterOverlay(
   ctx: CanvasRenderingContext2D,
   charImg: HTMLImageElement,
+  charCfg: SceneCharacter,
   width: number,
   height: number,
-  position: Scene["characterPosition"],
-  transition: Scene["characterTransition"],
   sceneElapsed: number,
   alpha: number
 ) {
-  const charH = height * 0.56;
+  const charH = height * (Math.max(15, Math.min(100, charCfg.scalePercent)) / 100);
   const aspect = charImg.naturalWidth / Math.max(1, charImg.naturalHeight);
   const charW = charH * aspect;
 
-  let baseX = (width - charW) / 2;
-  if (position === "left") baseX = width * 0.04;
-  else if (position === "right") baseX = width * 0.96 - charW;
-
-  const baseY = height - charH - height * 0.14;
+  const baseX = width * (charCfg.xPercent / 100) - charW / 2;
+  const baseY = height - charH - height * (charCfg.yPercent / 100);
   let dx = baseX;
   let dy = baseY;
 
-  if (transition === "slide" && sceneElapsed < 0.22) {
+  if (charCfg.transition === "slide" && sceneElapsed < 0.22) {
     dx += (1 - sceneElapsed / 0.22) * (width * 0.08);
   } else if (sceneElapsed < 0.18) {
     dy += (1 - sceneElapsed / 0.18) * (height * 0.025);
@@ -188,7 +188,13 @@ function drawCharacterOverlay(
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.filter = "brightness(0.90)";
-  ctx.drawImage(charImg, dx, dy, charW, charH);
+  if (charCfg.flipX) {
+    ctx.translate(dx + charW / 2, dy);
+    ctx.scale(-1, 1);
+    ctx.drawImage(charImg, -charW / 2, 0, charW, charH);
+  } else {
+    ctx.drawImage(charImg, dx, dy, charW, charH);
+  }
   ctx.restore();
 }
 
@@ -323,7 +329,7 @@ export async function renderStoryboardToVideo(
   });
 
   const loadedImages: HTMLImageElement[] = [];
-  const loadedCharacters: Array<HTMLImageElement | null> = [];
+  const loadedCharacters: Array<Array<{ img: HTMLImageElement; cfg: SceneCharacter }>> = [];
   for (const scene of scenes) {
     const primarySrc = scene.imageUrl || generateConceptBoardDataUri(scene);
     try {
@@ -332,15 +338,17 @@ export async function renderStoryboardToVideo(
       loadedImages.push(await loadImageElement(generateConceptBoardDataUri(scene)));
     }
 
-    if (scene.characterImageUrl) {
+    const sceneChars = getSceneCharacters(scene);
+    const charEntries: Array<{ img: HTMLImageElement; cfg: SceneCharacter }> = [];
+    for (const cfg of sceneChars) {
       try {
-        loadedCharacters.push(await loadImageElement(scene.characterImageUrl));
+        const img = await loadImageElement(cfg.imageUrl);
+        charEntries.push({ img, cfg });
       } catch {
-        loadedCharacters.push(null);
+        // skip unloaded character image
       }
-    } else {
-      loadedCharacters.push(null);
     }
+    loadedCharacters.push(charEntries);
   }
 
   // Prepare Web Audio mixer (must resume for iOS Safari)
@@ -522,15 +530,13 @@ export async function renderStoryboardToVideo(
           currentAlpha
         );
 
-        const charImg = loadedCharacters[idx];
-        if (charImg) {
+        for (const entry of loadedCharacters[idx] || []) {
           drawCharacterOverlay(
             ctx,
-            charImg,
+            entry.img,
+            entry.cfg,
             width,
             height,
-            scene.characterPosition,
-            scene.characterTransition,
             sceneElapsed,
             currentAlpha
           );
