@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import {
   CameraMovement,
+  CharacterPosition,
+  CharacterTransition,
   LensFocal,
   Scene,
   SceneStatus,
@@ -31,6 +33,7 @@ import {
 } from "@/lib/audioEngine";
 import {
   CAMERA_MOVE_LABELS,
+  MOTION_COMIC_CHARACTERS,
   SCENE_STATUS_LABELS,
   SHOT_TYPE_LABELS,
   VOICE_EMOTION_CHIPS,
@@ -97,6 +100,7 @@ export function SceneInspector({
   onNotify,
 }: SceneInspectorProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const charFileRef = useRef<HTMLInputElement>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
   const [directorNote, setDirectorNote] = useState<string | null>(null);
@@ -230,6 +234,22 @@ export function SceneInspector({
               className="w-full h-full object-cover"
             />
 
+            {scene.characterImageUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={scene.characterImageUrl}
+                alt="ตัวละคร Motion Comic"
+                className={`absolute bottom-[8%] h-[62%] w-auto object-contain pointer-events-none ${
+                  scene.characterPosition === "left"
+                    ? "left-[6%]"
+                    : scene.characterPosition === "right"
+                      ? "right-[6%]"
+                      : "left-1/2 -translate-x-1/2"
+                }`}
+                style={{ filter: "brightness(0.90)" }}
+              />
+            )}
+
             {isGeneratingImage && (
               <div className="absolute inset-0 bg-black/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center p-4">
                 <Loader2 className="w-6 h-6 animate-spin text-[#e5a93c]" />
@@ -320,6 +340,120 @@ export function SceneInspector({
                 />
               ))}
             </div>
+          </div>
+
+          {/* Motion Comic Character PNG Overlay Controls */}
+          <div className="p-3 rounded-xl bg-[#151820] border border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#e5e6eb]">
+                ตัวละคร Motion Comic (PNG โปร่งใส)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => charFileRef.current?.click()}
+                  className="text-[10px] px-2 py-0.5 rounded bg-white/8 hover:bg-white/15 text-[#f3f2ec] cursor-pointer"
+                >
+                  อัปโหลด PNG
+                </button>
+                {scene.characterImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateScene(scene.id, { characterImageUrl: undefined })
+                    }
+                    className="text-[10px] px-2 py-0.5 rounded bg-[#e05a5a]/15 text-[#f2a6a6] hover:bg-[#e05a5a]/25 cursor-pointer"
+                  >
+                    นำออก
+                  </button>
+                )}
+              </div>
+              <input
+                ref={charFileRef}
+                type="file"
+                accept="image/png,image/*"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    onUpdateScene(scene.id, {
+                      characterImageUrl: String(reader.result),
+                    });
+                    onNotify(`ใส่ตัวละคร PNG ในฉากที่ ${scene.sceneNumber} แล้ว`);
+                  };
+                  reader.readAsDataURL(file);
+                  e.target.value = "";
+                }}
+                className="hidden"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              {MOTION_COMIC_CHARACTERS.map((ch) => (
+                <div key={ch.id} className="space-y-1">
+                  <span className="text-[10px] text-[#9fa3ad] block">{ch.name}</span>
+                  <div className="flex flex-wrap gap-1">
+                    {ch.expressions.map((exp) => {
+                      const active = scene.characterImageUrl === exp.url;
+                      return (
+                        <button
+                          key={exp.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateScene(scene.id, { characterImageUrl: exp.url })
+                          }
+                          className={`px-2 py-0.5 rounded text-[10px] border cursor-pointer transition-colors ${
+                            active
+                              ? "bg-[#e5a93c]/20 border-[#e5a93c]/60 text-[#f2bc57]"
+                              : "bg-[#0d0f14] border-white/10 text-[#b4b8c3] hover:text-white"
+                          }`}
+                        >
+                          {exp.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {scene.characterImageUrl && (
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/8">
+                <label className="block">
+                  <span className="text-[10px] text-[#8e929e] block mb-1">ตำแหน่ง</span>
+                  <select
+                    value={scene.characterPosition || "center"}
+                    onChange={(e) =>
+                      onUpdateScene(scene.id, {
+                        characterPosition: e.target.value as CharacterPosition,
+                      })
+                    }
+                    className="w-full h-7 px-2 rounded bg-[#0d0f14] border border-white/10 text-[11px] text-[#f3f2ec]"
+                  >
+                    <option value="left">ซ้าย</option>
+                    <option value="center">กลาง</option>
+                    <option value="right">ขวา</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[10px] text-[#8e929e] block mb-1">แอนิเมชันเข้าฉาก</span>
+                  <select
+                    value={scene.characterTransition || "pop"}
+                    onChange={(e) =>
+                      onUpdateScene(scene.id, {
+                        characterTransition: e.target.value as CharacterTransition,
+                      })
+                    }
+                    className="w-full h-7 px-2 rounded bg-[#0d0f14] border border-white/10 text-[11px] text-[#f3f2ec]"
+                  >
+                    <option value="pop">Pop-in (เด้งขึ้น)</option>
+                    <option value="slide">Slide-in (เลื่อนเข้า)</option>
+                  </select>
+                </label>
+              </div>
+            )}
           </div>
 
           {directorNote && (

@@ -543,7 +543,38 @@ export function AnimaticPlayer({
             }}
           />
 
+          {/* Motion Comic Character PNG Overlay (-10% brightness + position) */}
+          {activeScene.characterImageUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={`${activeScene.id}-char-${activeScene.characterImageUrl}`}
+              src={activeScene.characterImageUrl}
+              alt="ตัวละคร Motion Comic"
+              className={`absolute bottom-[10%] h-[58%] w-auto object-contain pointer-events-none select-none transition-transform duration-300 ${
+                activeScene.characterPosition === "left"
+                  ? "left-[5%]"
+                  : activeScene.characterPosition === "right"
+                    ? "right-[5%]"
+                    : "left-1/2 -translate-x-1/2"
+              }`}
+              style={{
+                filter: "brightness(0.90) drop-shadow(0 8px 14px rgba(0,0,0,0.45))",
+              }}
+            />
+          )}
+
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/35 pointer-events-none" />
+
+          {/* White Vignette (ขอบฟุ้งสีขาวบางๆ) for Motion Comic Mode */}
+          {project.motionComicMode && (
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  "radial-gradient(circle at center, rgba(255,255,255,0) 62%, rgba(255,255,255,0.28) 100%)",
+              }}
+            />
+          )}
 
           {/* Top Left Scene HUD */}
           <div className="absolute top-3 left-3.5 right-3.5 flex items-center justify-between text-[11px] text-[#e8e6df]/95 pointer-events-none">
@@ -561,7 +592,11 @@ export function AnimaticPlayer({
 
           {/* Subtitle / Dialogue Overlay */}
           {showSubtitles && (activeScene.dialogue || activeScene.action) && (
-            <div className="absolute bottom-4 inset-x-4 sm:inset-x-6 flex flex-col items-center text-center pointer-events-none">
+            <div
+              className={`absolute inset-x-4 sm:inset-x-6 flex flex-col items-center text-center pointer-events-none ${
+                project.motionComicMode ? "bottom-10" : "bottom-4"
+              }`}
+            >
               <div className="max-w-2xl px-4 py-2 rounded-lg bg-black/74 backdrop-blur-xs border border-white/8">
                 <p className="text-xs sm:text-sm text-[#f5f3ec] whitespace-pre-line leading-relaxed">
                   {getTimedSubtitleChunk(

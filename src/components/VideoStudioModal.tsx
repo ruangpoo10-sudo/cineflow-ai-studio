@@ -53,6 +53,7 @@ export function VideoStudioModal({
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
   const [includeAmbientAudio, setIncludeAmbientAudio] = useState(true);
   const [includeVoiceover, setIncludeVoiceover] = useState(true);
+  const [motionComicMode, setMotionComicMode] = useState(Boolean(project.motionComicMode));
   const [voiceStylePrompt, setVoiceStylePrompt] = useState(project.voiceStylePrompt || "");
 
   const [isRendering, setIsRendering] = useState(false);
@@ -111,6 +112,7 @@ export function VideoStudioModal({
         includeSubtitles,
         includeAmbientAudio,
         includeVoiceover,
+        motionComicMode,
         voicePreset,
         voiceStylePrompt,
         geminiKey,
@@ -342,6 +344,16 @@ export function VideoStudioModal({
                     />
                     <Subtitles className="w-3.5 h-3.5 text-[#e5a93c]" />
                     <span>ซับไตเติล</span>
+                  </label>
+
+                  <label className="flex items-center gap-1.5 text-xs text-[#cfd2da] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={motionComicMode}
+                      onChange={(e) => setMotionComicMode(e.target.checked)}
+                      className="accent-[#e5a93c] w-4 h-4"
+                    />
+                    <span>โหมด Motion Comic (White Vignette + ซับ TikTok)</span>
                   </label>
                 </div>
 

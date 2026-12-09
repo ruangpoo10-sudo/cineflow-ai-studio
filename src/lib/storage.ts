@@ -1,4 +1,4 @@
-import { INITIAL_PROJECTS } from "./seedData";
+import { INITIAL_PROJECTS, MACHINE7_MOTION_COMIC_PROJECT } from "./seedData";
 import { Project } from "./types";
 
 const STORAGE_KEY = "cineflow_ai_studio_projects_v1";
@@ -58,7 +58,9 @@ export function loadProjects(): Project[] {
     if (!raw) return INITIAL_PROJECTS;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed as Project[];
+      const list = parsed as Project[];
+      const hasMachine7 = list.some((p) => p.id === MACHINE7_MOTION_COMIC_PROJECT.id);
+      return hasMachine7 ? list : [MACHINE7_MOTION_COMIC_PROJECT, ...list];
     }
     return INITIAL_PROJECTS;
   } catch {

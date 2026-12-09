@@ -41,6 +41,9 @@ export type LensFocal = "18mm" | "24mm" | "35mm" | "50mm" | "85mm" | "135mm";
 
 export type SceneStatus = "draft" | "approved" | "locked";
 
+export type CharacterPosition = "left" | "center" | "right";
+export type CharacterTransition = "pop" | "slide";
+
 export interface Scene {
   id: string;
   sceneNumber: number;
@@ -57,6 +60,9 @@ export interface Scene {
   lighting: string;
   durationSec: number;
   imageUrl?: string;
+  characterImageUrl?: string;
+  characterPosition?: CharacterPosition;
+  characterTransition?: CharacterTransition;
   paletteSeed: "amber" | "slate" | "crimson" | "emerald" | "monochrome";
   status: SceneStatus;
 }
@@ -71,6 +77,7 @@ export interface Project {
   fps: FrameRate;
   visualStyle: VisualStyle;
   voiceStylePrompt?: string;
+  motionComicMode?: boolean;
   scriptContent: string;
   scenes: Scene[];
   updatedAt: string;

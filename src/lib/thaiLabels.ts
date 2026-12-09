@@ -160,3 +160,46 @@ export function getVoicePresetConfig(id?: VoicePresetId): VoicePresetConfig {
     VOICE_PRESET_OPTIONS.find((v) => v.id === id) ?? VOICE_PRESET_OPTIONS[0]
   );
 }
+
+export const MOTION_COMIC_CHARACTERS: Array<{
+  id: "ton" | "pek" | "hiachai";
+  name: string;
+  expressions: Array<{ id: string; label: string; url: string }>;
+}> = [
+  {
+    id: "ton",
+    name: "ต้น (นักบัญชี)",
+    expressions: [
+      { id: "idle", label: "ยืนนิ่ง", url: "/motion-comic/characters/ton/idle.png" },
+      { id: "talking", label: "พูด", url: "/motion-comic/characters/ton/talking.png" },
+      { id: "calculating", label: "กดเครื่องคิดเลข", url: "/motion-comic/characters/ton/calculating.png" },
+      { id: "deadpan", label: "หน้าตาย", url: "/motion-comic/characters/ton/deadpan.png" },
+      { id: "shocked", label: "ตกใจ", url: "/motion-comic/characters/ton/shocked.png" },
+      { id: "smirk", label: "ยิ้มมุมปาก", url: "/motion-comic/characters/ton/smirk.png" },
+    ],
+  },
+  {
+    id: "pek",
+    name: "พี่เอก (ผีเครื่อง 7)",
+    expressions: [
+      { id: "idle", label: "ยืนนิ่ง", url: "/motion-comic/characters/pek/idle.png" },
+      { id: "scary_stare", label: "จ้องเขม็ง", url: "/motion-comic/characters/pek/scary_stare.png" },
+      { id: "head_tilt", label: "เอียงคอ 90°", url: "/motion-comic/characters/pek/head_tilt.png" },
+      { id: "crawl", label: "คลานสี่ขา", url: "/motion-comic/characters/pek/crawl.png" },
+      { id: "sad", label: "เศร้า / งง", url: "/motion-comic/characters/pek/sad.png" },
+      { id: "talking", label: "พูดเสียงสั่น", url: "/motion-comic/characters/pek/talking.png" },
+    ],
+  },
+  {
+    id: "hiachai",
+    name: "เฮียชัย (เจ้าของตึก)",
+    expressions: [
+      { id: "smile", label: "ยิ้มหวาน", url: "/motion-comic/characters/hiachai/smile.png" },
+      { id: "talking", label: "พูดเตือน", url: "/motion-comic/characters/hiachai/talking.png" },
+      { id: "suspicious", label: "มีพิรุธ", url: "/motion-comic/characters/hiachai/suspicious.png" },
+      { id: "peeking", label: "แอบส่อง", url: "/motion-comic/characters/hiachai/peeking.png" },
+      { id: "angry", label: "โกรธ", url: "/motion-comic/characters/hiachai/angry.png" },
+      { id: "panicked", label: "ลนลาน", url: "/motion-comic/characters/hiachai/panicked.png" },
+    ],
+  },
+];

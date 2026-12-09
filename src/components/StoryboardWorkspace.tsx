@@ -228,6 +228,22 @@ export function StoryboardWorkspace({
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                     />
 
+                    {scene.characterImageUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={scene.characterImageUrl}
+                        alt="ตัวละคร Motion Comic"
+                        className={`absolute bottom-[6%] h-[64%] w-auto object-contain pointer-events-none ${
+                          scene.characterPosition === "left"
+                            ? "left-[6%]"
+                            : scene.characterPosition === "right"
+                              ? "right-[6%]"
+                              : "left-1/2 -translate-x-1/2"
+                        }`}
+                        style={{ filter: "brightness(0.90)" }}
+                      />
+                    )}
+
                     <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/35 pointer-events-none" />
 
                     {/* Friendly empty-image cue so users know to tap Generate AI Image */}

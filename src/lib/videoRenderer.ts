@@ -14,6 +14,7 @@ export interface VideoRenderOptions {
   includeSubtitles: boolean;
   includeAmbientAudio: boolean;
   includeVoiceover?: boolean;
+  motionComicMode?: boolean;
   voicePreset?: VoicePresetId;
   voiceStylePrompt?: string;
   geminiKey?: string;
@@ -156,11 +157,64 @@ function drawCoverImage(
   ctx.restore();
 }
 
+function drawCharacterOverlay(
+  ctx: CanvasRenderingContext2D,
+  charImg: HTMLImageElement,
+  width: number,
+  height: number,
+  position: Scene["characterPosition"],
+  transition: Scene["characterTransition"],
+  sceneElapsed: number,
+  alpha: number
+) {
+  const charH = height * 0.56;
+  const aspect = charImg.naturalWidth / Math.max(1, charImg.naturalHeight);
+  const charW = charH * aspect;
+
+  let baseX = (width - charW) / 2;
+  if (position === "left") baseX = width * 0.04;
+  else if (position === "right") baseX = width * 0.96 - charW;
+
+  const baseY = height - charH - height * 0.14;
+  let dx = baseX;
+  let dy = baseY;
+
+  if (transition === "slide" && sceneElapsed < 0.22) {
+    dx += (1 - sceneElapsed / 0.22) * (width * 0.08);
+  } else if (sceneElapsed < 0.18) {
+    dy += (1 - sceneElapsed / 0.18) * (height * 0.025);
+  }
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.filter = "brightness(0.90)";
+  ctx.drawImage(charImg, dx, dy, charW, charH);
+  ctx.restore();
+}
+
+function drawWhiteVignette(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+) {
+  ctx.save();
+  const cx = width / 2;
+  const cy = height / 2;
+  const outerR = Math.hypot(cx, cy);
+  const grad = ctx.createRadialGradient(cx, cy, outerR * 0.58, cx, cy, outerR);
+  grad.addColorStop(0, "rgba(255,255,255,0)");
+  grad.addColorStop(1, "rgba(255,255,255,0.28)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
 function drawSubtitleBox(
   ctx: CanvasRenderingContext2D,
   text: string,
   width: number,
-  height: number
+  height: number,
+  motionComicMode = false
 ) {
   const clean = text.trim();
   if (!clean) return;
@@ -170,7 +224,7 @@ function drawSubtitleBox(
   const maxBoxWidth = Math.round(width * 0.82);
 
   ctx.save();
-  ctx.font = `500 ${fontSize}px "Noto Sans Thai", "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = `600 ${fontSize}px "Noto Sans Thai", "Plus Jakarta Sans", system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
@@ -201,16 +255,24 @@ function drawSubtitleBox(
     Math.max(...lines.map((l) => ctx.measureText(l).width)) + 48
   );
   const boxX = (width - boxWidth) / 2;
-  const boxY = height - boxHeight - Math.round(height * 0.055);
+  const bottomRatio = motionComicMode ? 0.14 : 0.055;
+  const boxY = height - boxHeight - Math.round(height * bottomRatio);
 
-  ctx.fillStyle = "rgba(8, 10, 14, 0.74)";
-  ctx.beginPath();
-  ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 10);
-  ctx.fill();
+  if (!motionComicMode) {
+    ctx.fillStyle = "rgba(8, 10, 14, 0.74)";
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 10);
+    ctx.fill();
+  }
 
-  ctx.fillStyle = "#F6F4EC";
   lines.forEach((line, idx) => {
     const y = boxY + 12 + lineHeight * (idx + 0.5);
+    if (motionComicMode) {
+      ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.14));
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.92)";
+      ctx.strokeText(line, width / 2, y);
+    }
+    ctx.fillStyle = "#FFFFFF";
     ctx.fillText(line, width / 2, y);
   });
 
@@ -231,6 +293,7 @@ export async function renderStoryboardToVideo(
     includeSubtitles,
     includeAmbientAudio,
     includeVoiceover = false,
+    motionComicMode = false,
     voicePreset = "horror-deep",
     voiceStylePrompt,
     geminiKey,
@@ -256,16 +319,27 @@ export async function renderStoryboardToVideo(
     percent: 2,
     sceneIndex: 0,
     totalScenes: scenes.length,
-    statusText: "กำลังโหลดภาพทุกฉาก...",
+    statusText: "กำลังโหลดภาพฉากและตัวละคร...",
   });
 
   const loadedImages: HTMLImageElement[] = [];
+  const loadedCharacters: Array<HTMLImageElement | null> = [];
   for (const scene of scenes) {
     const primarySrc = scene.imageUrl || generateConceptBoardDataUri(scene);
     try {
       loadedImages.push(await loadImageElement(primarySrc));
     } catch {
       loadedImages.push(await loadImageElement(generateConceptBoardDataUri(scene)));
+    }
+
+    if (scene.characterImageUrl) {
+      try {
+        loadedCharacters.push(await loadImageElement(scene.characterImageUrl));
+      } catch {
+        loadedCharacters.push(null);
+      }
+    } else {
+      loadedCharacters.push(null);
     }
   }
 
@@ -448,12 +522,30 @@ export async function renderStoryboardToVideo(
           currentAlpha
         );
 
+        const charImg = loadedCharacters[idx];
+        if (charImg) {
+          drawCharacterOverlay(
+            ctx,
+            charImg,
+            width,
+            height,
+            scene.characterPosition,
+            scene.characterTransition,
+            sceneElapsed,
+            currentAlpha
+          );
+        }
+
         const grad = ctx.createLinearGradient(0, 0, 0, height);
         grad.addColorStop(0, "rgba(0,0,0,0.22)");
         grad.addColorStop(0.5, "rgba(0,0,0,0)");
         grad.addColorStop(1, "rgba(0,0,0,0.48)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
+
+        if (motionComicMode) {
+          drawWhiteVignette(ctx, width, height);
+        }
 
         if (includeSubtitles) {
           const voiceBuf = voiceBuffers[idx];
@@ -462,7 +554,7 @@ export async function renderStoryboardToVideo(
               ? Math.max(0, Math.min(1, (sceneElapsed - 0.25) / voiceBuf.duration))
               : sceneProgress;
           const subText = getTimedSubtitleChunk(scene.dialogue || scene.title, subProgress);
-          drawSubtitleBox(ctx, subText, width, height);
+          drawSubtitleBox(ctx, subText, width, height, motionComicMode);
         }
 
         const percent = Math.min(99, 18 + Math.round((elapsed / totalDuration) * 81));
