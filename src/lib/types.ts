@@ -43,6 +43,13 @@ export type SceneStatus = "draft" | "approved" | "locked";
 
 export type CharacterPosition = "left" | "center" | "right";
 export type CharacterTransition = "pop" | "slide";
+export type CharacterMotion =
+  | "idle-breathe"
+  | "talk-bounce"
+  | "walk-in"
+  | "float-ghost"
+  | "shake-scared"
+  | "none";
 
 export interface SceneCharacter {
   id: string;
@@ -53,6 +60,7 @@ export interface SceneCharacter {
   scalePercent: number;
   flipX?: boolean;
   transition?: CharacterTransition;
+  motion?: CharacterMotion;
 }
 
 export interface Scene {

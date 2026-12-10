@@ -147,3 +147,73 @@ body {
     transform: scale(1.05) translate3d(0, 0, 0);
   }
 }
+
+/* Motion Comic Character Animations */
+@keyframes char-idle-breathe {
+  0%, 100% {
+    transform: translateY(0%) scaleY(1) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-1.6%) scaleY(1.02) rotate(0.6deg);
+  }
+}
+
+@keyframes char-talk-bounce {
+  0%, 100% {
+    transform: translateY(0%) scale(1, 1) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-3.2%) scale(0.99, 1.03) rotate(-1.4deg);
+  }
+  50% {
+    transform: translateY(0.5%) scale(1.01, 0.98) rotate(0.4deg);
+  }
+  75% {
+    transform: translateY(-2.4%) scale(0.99, 1.02) rotate(1.4deg);
+  }
+}
+
+@keyframes char-walk-in {
+  0% {
+    transform: translateX(-28%) translateY(0%) rotate(-2deg);
+  }
+  20% {
+    transform: translateX(-20%) translateY(-3.5%) rotate(2deg);
+  }
+  45% {
+    transform: translateX(-11%) translateY(0%) rotate(-2deg);
+  }
+  70% {
+    transform: translateX(-4%) translateY(-3%) rotate(1.5deg);
+  }
+  100% {
+    transform: translateX(0%) translateY(0%) rotate(0deg);
+  }
+}
+
+@keyframes char-float-ghost {
+  0%, 100% {
+    transform: translateY(0%) translateX(0%) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-4.5%) translateX(1.8%) rotate(1.8deg);
+  }
+}
+
+@keyframes char-shake-scared {
+  0%, 100% {
+    transform: translateX(0%) translateY(0%) rotate(0deg);
+  }
+  20% {
+    transform: translateX(-1.6%) translateY(-1%) rotate(-1.8deg);
+  }
+  40% {
+    transform: translateX(1.6%) translateY(0.8%) rotate(1.8deg);
+  }
+  60% {
+    transform: translateX(-1.4%) translateY(-0.8%) rotate(-1.4deg);
+  }
+  80% {
+    transform: translateX(1.4%) translateY(0.6%) rotate(1.4deg);
+  }
+}

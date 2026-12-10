@@ -33,6 +33,7 @@ export function getSceneCharacters(scene: Scene): SceneCharacter[] {
         scalePercent: 56,
         flipX: false,
         transition: scene.characterTransition || "pop",
+        motion: "talk-bounce",
       },
     ];
   }

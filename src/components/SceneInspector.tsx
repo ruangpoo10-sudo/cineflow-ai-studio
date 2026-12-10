@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   CameraMovement,
+  CharacterMotion,
   CharacterTransition,
   LensFocal,
   Scene,
@@ -153,6 +154,7 @@ export function SceneInspector({
       scalePercent: 52,
       flipX: false,
       transition: "pop",
+      motion: "talk-bounce",
     };
     commitCharacters([...sceneCharacters, newChar]);
   };
@@ -595,37 +597,62 @@ export function SceneInspector({
                       </div>
                     </div>
 
-                    {/* Transition & Quick position buttons */}
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <div className="flex items-center gap-1">
-                        {[
-                          { label: "ซ้าย", x: 24 },
-                          { label: "กลาง", x: 50 },
-                          { label: "ขวา", x: 76 },
-                        ].map((pos) => (
-                          <button
-                            key={pos.label}
-                            type="button"
-                            onClick={() => updateCharacter(ch.id, { xPercent: pos.x })}
-                            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/12 text-[10px] text-[#cfd2da] cursor-pointer"
-                          >
-                            {pos.label}
-                          </button>
-                        ))}
+                    {/* Motion, Transition & Quick position buttons */}
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1">
+                          {[
+                            { label: "ซ้าย", x: 24 },
+                            { label: "กลาง", x: 50 },
+                            { label: "ขวา", x: 76 },
+                          ].map((pos) => (
+                            <button
+                              key={pos.label}
+                              type="button"
+                              onClick={() => updateCharacter(ch.id, { xPercent: pos.x })}
+                              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/12 text-[10px] text-[#cfd2da] cursor-pointer"
+                            >
+                              {pos.label}
+                            </button>
+                          ))}
+                        </div>
+                        <select
+                          aria-label="แอนิเมชันเข้าฉาก"
+                          value={ch.transition || "pop"}
+                          onChange={(e) =>
+                            updateCharacter(ch.id, {
+                              transition: e.target.value as CharacterTransition,
+                            })
+                          }
+                          className="h-6 px-1.5 rounded bg-[#161920] border border-white/10 text-[10px] text-[#f3f2ec]"
+                        >
+                          <option value="pop">Pop-in</option>
+                          <option value="slide">Slide-in</option>
+                        </select>
                       </div>
-                      <select
-                        aria-label="แอนิเมชันเข้าฉาก"
-                        value={ch.transition || "pop"}
-                        onChange={(e) =>
-                          updateCharacter(ch.id, {
-                            transition: e.target.value as CharacterTransition,
-                          })
-                        }
-                        className="h-6 px-1.5 rounded bg-[#161920] border border-white/10 text-[10px] text-[#f3f2ec]"
-                      >
-                        <option value="pop">Pop-in</option>
-                        <option value="slide">Slide-in</option>
-                      </select>
+
+                      <label className="block">
+                        <span className="text-[10px] text-[#e5a93c] block mb-0.5">
+                          ท่าทางขยับตัว (ตอนเล่น/เจนวิดีโอ)
+                        </span>
+                        <select
+                          aria-label="ท่าทางขยับตัว"
+                          value={ch.motion || "talk-bounce"}
+                          onChange={(e) =>
+                            updateCharacter(ch.id, {
+                              motion: e.target.value as CharacterMotion,
+                            })
+                          }
+                          className="w-full h-7 px-2 rounded bg-[#161920] border border-[#e5a93c]/30 text-[11px] text-[#f3f2ec]"
+                        >
+                          <option value="talk-bounce">ขยับตัวตอนพูด (เด้งมีจังหวะ)</option>
+                          <option value="idle-breathe">หายใจ / โยกตัวเบาๆ</option>
+                          <option value="walk-in">เดินเข้ามาในฉาก</option>
+                          <option value="float-ghost">ลอยหลอนๆ (เหมาะกับผี)</option>
+                          <option value="shake-scared">สั่นกลัว / ตกใจ</option>
+                          <option value="none">ยืนนิ่ง (ไม่ขยับ)</option>
+                        </select>
+                      </label>
                     </div>
                   </div>
                 ))}

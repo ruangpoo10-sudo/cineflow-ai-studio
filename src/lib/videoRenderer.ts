@@ -178,6 +178,7 @@ function drawCharacterOverlay(
   const baseY = height - charH - height * (charCfg.yPercent / 100);
   let dx = baseX;
   let dy = baseY;
+  let rotRad = 0;
 
   if (charCfg.transition === "slide" && sceneElapsed < 0.22) {
     dx += (1 - sceneElapsed / 0.22) * (width * 0.08);
@@ -185,16 +186,42 @@ function drawCharacterOverlay(
     dy += (1 - sceneElapsed / 0.18) * (height * 0.025);
   }
 
+  const motion = charCfg.motion || "talk-bounce";
+  if (motion === "talk-bounce") {
+    const wave = Math.sin(sceneElapsed * Math.PI * 2.1);
+    dy -= Math.abs(wave) * (charH * 0.032);
+    rotRad = wave * 0.024;
+  } else if (motion === "idle-breathe") {
+    const wave = Math.sin(sceneElapsed * Math.PI * 0.8);
+    dy -= (wave * 0.5 + 0.5) * (charH * 0.018);
+    rotRad = wave * 0.01;
+  } else if (motion === "walk-in") {
+    const walkT = Math.min(1, sceneElapsed / 1.4);
+    dx -= (1 - walkT) * (width * 0.26);
+    if (walkT < 1) {
+      dy -= Math.abs(Math.sin(sceneElapsed * Math.PI * 2.5)) * (charH * 0.035);
+      rotRad = Math.sin(sceneElapsed * Math.PI * 2.5) * 0.03;
+    } else {
+      dy -= (Math.sin(sceneElapsed * Math.PI * 0.8) * 0.5 + 0.5) * (charH * 0.015);
+    }
+  } else if (motion === "float-ghost") {
+    dy -= (Math.sin(sceneElapsed * Math.PI * 0.72) * 0.5 + 0.5) * (charH * 0.045);
+    dx += Math.sin(sceneElapsed * Math.PI * 0.45) * (charW * 0.03);
+    rotRad = Math.sin(sceneElapsed * Math.PI * 0.5) * 0.028;
+  } else if (motion === "shake-scared") {
+    dx += Math.sin(sceneElapsed * Math.PI * 14) * (charW * 0.016);
+    dy += Math.cos(sceneElapsed * Math.PI * 11) * (charH * 0.01);
+    rotRad = Math.sin(sceneElapsed * Math.PI * 12) * 0.03;
+  }
+
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.filter = "brightness(0.90)";
-  if (charCfg.flipX) {
-    ctx.translate(dx + charW / 2, dy);
-    ctx.scale(-1, 1);
-    ctx.drawImage(charImg, -charW / 2, 0, charW, charH);
-  } else {
-    ctx.drawImage(charImg, dx, dy, charW, charH);
-  }
+  // Pivot around bottom-center of character so feet stay grounded while body moves
+  ctx.translate(dx + charW / 2, dy + charH);
+  if (rotRad !== 0) ctx.rotate(rotRad);
+  if (charCfg.flipX) ctx.scale(-1, 1);
+  ctx.drawImage(charImg, -charW / 2, -charH, charW, charH);
   ctx.restore();
 }
 

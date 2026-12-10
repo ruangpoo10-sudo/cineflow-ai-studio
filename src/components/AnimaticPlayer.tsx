@@ -544,23 +544,46 @@ export function AnimaticPlayer({
             }}
           />
 
-          {/* Motion Comic Character PNG Overlays (-10% brightness + custom scale & position) */}
-          {getSceneCharacters(activeScene).map((ch) => (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={`${activeScene.id}-${ch.id}`}
-              src={ch.imageUrl}
-              alt={ch.name}
-              className="absolute w-auto object-contain pointer-events-none select-none transition-transform duration-300"
-              style={{
-                height: `${ch.scalePercent}%`,
-                left: `${ch.xPercent}%`,
-                bottom: `${ch.yPercent}%`,
-                transform: `translateX(-50%)${ch.flipX ? " scaleX(-1)" : ""}`,
-                filter: "brightness(0.90) drop-shadow(0 8px 14px rgba(0,0,0,0.45))",
-              }}
-            />
-          ))}
+          {/* Motion Comic Character PNG Overlays (-10% brightness + custom scale, position & live motion) */}
+          {getSceneCharacters(activeScene).map((ch) => {
+            const motion = ch.motion || "talk-bounce";
+            const animStyle =
+              !isPlaying || motion === "none"
+                ? undefined
+                : motion === "walk-in"
+                  ? "char-walk-in 1.4s ease-out forwards, char-idle-breathe 2.6s ease-in-out 1.4s infinite"
+                  : motion === "float-ghost"
+                    ? "char-float-ghost 2.8s ease-in-out infinite"
+                    : motion === "shake-scared"
+                      ? "char-shake-scared 0.42s ease-in-out infinite"
+                      : motion === "idle-breathe"
+                        ? "char-idle-breathe 2.6s ease-in-out infinite"
+                        : "char-talk-bounce 0.95s ease-in-out infinite";
+
+            return (
+              <div
+                key={`${activeScene.id}-${ch.id}`}
+                className="absolute pointer-events-none select-none"
+                style={{
+                  height: `${ch.scalePercent}%`,
+                  left: `${ch.xPercent}%`,
+                  bottom: `${ch.yPercent}%`,
+                  transform: `translateX(-50%)${ch.flipX ? " scaleX(-1)" : ""}`,
+                }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={ch.imageUrl}
+                  alt={ch.name}
+                  className="h-full w-auto object-contain origin-bottom"
+                  style={{
+                    filter: "brightness(0.90) drop-shadow(0 8px 14px rgba(0,0,0,0.45))",
+                    animation: animStyle,
+                  }}
+                />
+              </div>
+            );
+          })}
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/35 pointer-events-none" />
 
